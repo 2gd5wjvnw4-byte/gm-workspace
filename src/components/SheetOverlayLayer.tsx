@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   clampOverlayPct,
   getSheetOverlaysForPage,
@@ -26,6 +26,268 @@ const OVERLAY_COLOR_STYLE: Record<
 function getColorTokens(color?: SheetOverlayColor) {
   return OVERLAY_COLOR_STYLE[color ?? 'accent'] ?? OVERLAY_COLOR_STYLE.accent;
 }
+
+/** Parse typed counter text. Returns a whole number, or null to keep the old value. */
+export function parseCounterInput(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (trimmed === '') return null;
+  const n = Number(trimmed);
+  return Number.isFinite(n) ? Math.round(n) : null;
+}
+
+const LONG_PRESS_MS = 500;
+const LONG_PRESS_MOVE_PX = 8;
+
+interface CounterPinProps {
+  overlay: SheetOverlayRecord;
+  editMode: boolean;
+  lineColor: string;
+  valueColor: string;
+  testIdPrefix: string;
+  onStep: (delta: number) => void;
+  onSetValue: (value: number) => void;
+}
+
+/**
+ * Locked: shows only the number. Tap shows −/+, tap outside hides them.
+ * Long-press the number to type a value. Unlocked: plain number; the parent pin handles drag/select.
+ */
+const CounterPin: React.FC<CounterPinProps> = ({
+  overlay,
+  editMode,
+  lineColor,
+  valueColor,
+  testIdPrefix,
+  onStep,
+  onSetValue,
+}) => {
+  const [expanded, setExpanded] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState('');
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const pressRef = useRef<{ timer: number; x: number; y: number } | null>(null);
+  const longPressFiredRef = useRef(false);
+  // Set once the box is closed by Enter/Escape, so a later blur does not save again (or save a cancelled value).
+  const closedRef = useRef(false);
+  // True only during the blur/focus pair below, so that blur does not save and close the box.
+  const refocusingRef = useRef(false);
+  const value = overlay.value ?? 0;
+
+  const cancelPress = () => {
+    if (pressRef.current) window.clearTimeout(pressRef.current.timer);
+    pressRef.current = null;
+  };
+
+  const commitDraft = () => {
+    if (closedRef.current) return;
+    closedRef.current = true;
+    const parsed = parseCounterInput(draft);
+    if (parsed !== null && parsed !== value) onSetValue(parsed);
+    setEditing(false);
+  };
+
+  // Switching to Edit pins closes any open buttons or number box.
+  useEffect(() => {
+    if (editMode) {
+      setExpanded(false);
+      setEditing(false);
+    }
+  }, [editMode]);
+
+  useEffect(() => cancelPress, []);
+
+  // Tap outside the counter: save a typed value and hide the buttons.
+  // Capture phase so it runs before other handlers stop the event.
+  const commitRef = useRef(commitDraft);
+  commitRef.current = commitDraft;
+  useEffect(() => {
+    if (!expanded && !editing) return;
+    const onDown = (e: PointerEvent) => {
+      if (rootRef.current?.contains(e.target as Node)) return;
+      if (editing) commitRef.current();
+      setExpanded(false);
+    };
+    document.addEventListener('pointerdown', onDown, true);
+    return () => document.removeEventListener('pointerdown', onDown, true);
+  }, [expanded, editing]);
+
+  const stepButton = (delta: number, label: string, glyph: string, testId: string) => (
+    <button
+      type="button"
+      data-testid={testId}
+      aria-label={overlay.label ? `${label} ${overlay.label}` : `${label} counter`}
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => {
+        e.stopPropagation();
+        playTactileClick();
+        onStep(delta);
+      }}
+      style={{
+        width: '44px',
+        height: '44px',
+        borderRadius: '8px',
+        border: '1px solid var(--line)',
+        background: 'var(--p3)',
+        color: 'var(--text)',
+        fontSize: '18px',
+        fontWeight: 700,
+        cursor: 'pointer',
+      }}
+    >
+      {glyph}
+    </button>
+  );
+
+  const valueStyle: React.CSSProperties = {
+    minWidth: '44px',
+    height: '44px',
+    textAlign: 'center',
+    fontFamily: 'var(--mono)',
+    fontVariantNumeric: 'tabular-nums',
+    fontSize: '15px',
+    fontWeight: 700,
+    color: valueColor,
+    padding: '0 6px',
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+  };
+
+  const showButtons = !editMode && expanded && !editing;
+  const valId = `${testIdPrefix}-overlay-val-${overlay.id}`;
+
+  return (
+    <div
+      ref={rootRef}
+      data-testid={`${testIdPrefix}-overlay-counter-${overlay.id}`}
+      data-expanded={showButtons ? 'true' : 'false'}
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: '2px',
+        padding: '2px',
+        borderRadius: '10px',
+        border: `1.5px solid ${lineColor}`,
+        background: 'var(--panel)',
+        boxShadow: '0 2px 8px rgba(0,0,0,0.28)',
+      }}
+    >
+      {showButtons &&
+        stepButton(-1, 'Decrease', '−', `${testIdPrefix}-overlay-dec-${overlay.id}`)}
+
+      {editMode ? (
+        <span data-testid={valId} style={valueStyle}>
+          {value}
+        </span>
+      ) : editing ? (
+        <input
+          type="number"
+          step={1}
+          autoFocus
+          data-testid={`${testIdPrefix}-overlay-val-input-${overlay.id}`}
+          aria-label={overlay.label ? `${overlay.label} value` : 'Counter value'}
+          value={draft}
+          onPointerDown={(e) => e.stopPropagation()}
+          onPointerUp={(e) => {
+            // iPad Safari only opens the keyboard on focus() inside a user gesture.
+            // The long-press timer is not one, so focus again when the finger lifts.
+            if (longPressFiredRef.current) {
+              longPressFiredRef.current = false;
+              // blur() first: iOS can ignore focus() on an element that is already focused.
+              refocusingRef.current = true;
+              e.currentTarget.blur();
+              e.currentTarget.focus();
+              refocusingRef.current = false;
+              e.currentTarget.select();
+            }
+          }}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              commitDraft();
+            } else if (e.key === 'Escape') {
+              e.preventDefault();
+              closedRef.current = true;
+              setEditing(false);
+            }
+          }}
+          onBlur={() => {
+            if (!refocusingRef.current) commitDraft();
+          }}
+          style={{
+            ...valueStyle,
+            width: '72px',
+            border: `1.5px solid ${lineColor}`,
+            borderRadius: '8px',
+            background: 'var(--bg)',
+            boxSizing: 'border-box',
+          }}
+        />
+      ) : (
+        <button
+          type="button"
+          data-testid={valId}
+          aria-label={
+            (overlay.label ? `${overlay.label}: ${value}.` : `Counter: ${value}.`) +
+            ' Tap to show buttons, long-press to type a value.'
+          }
+          aria-expanded={expanded}
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            longPressFiredRef.current = false;
+            cancelPress();
+            pressRef.current = {
+              x: e.clientX,
+              y: e.clientY,
+              timer: window.setTimeout(() => {
+                pressRef.current = null;
+                longPressFiredRef.current = true;
+                playTactileClick();
+                setDraft(String(value));
+                closedRef.current = false;
+                setExpanded(false);
+                setEditing(true);
+              }, LONG_PRESS_MS),
+            };
+          }}
+          onPointerMove={(e) => {
+            const p = pressRef.current;
+            if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) > LONG_PRESS_MOVE_PX) cancelPress();
+          }}
+          onPointerUp={cancelPress}
+          onPointerCancel={cancelPress}
+          onPointerLeave={cancelPress}
+          onContextMenu={(e) => e.preventDefault()}
+          onClick={(e) => {
+            e.stopPropagation();
+            if (longPressFiredRef.current) {
+              longPressFiredRef.current = false;
+              return;
+            }
+            playTactileClick();
+            setExpanded((x) => !x);
+          }}
+          style={{
+            ...valueStyle,
+            border: 'none',
+            background: 'transparent',
+            cursor: 'pointer',
+            userSelect: 'none',
+            WebkitUserSelect: 'none',
+            WebkitTouchCallout: 'none',
+            touchAction: 'manipulation',
+          }}
+        >
+          {value}
+        </button>
+      )}
+
+      {showButtons &&
+        stepButton(1, 'Increase', '+', `${testIdPrefix}-overlay-inc-${overlay.id}`)}
+    </div>
+  );
+};
 
 export interface SheetOverlayToolbarProps {
   placementTool: SheetOverlayKind | null;
@@ -262,6 +524,8 @@ export const SheetOverlayLayer: React.FC<SheetOverlayLayerProps> = ({
   const removePlayerSheetOverlay = useCampaignStore((s) => s.removePlayerSheetOverlay);
 
   const layerRef = useRef<HTMLDivElement | null>(null);
+  // Pin id whose delete button received the current press; see the delete button's onClick.
+  const deletePressRef = useRef<string | null>(null);
   const dragRef = useRef<{
     id: string;
     pointerId: number;
@@ -421,7 +685,8 @@ export const SheetOverlayLayer: React.FC<SheetOverlayLayerProps> = ({
               flexDirection: 'column',
               alignItems: 'center',
               gap: '2px',
-              padding: isSelected ? '3px' : '0px',
+              // Constant padding: selecting a pin must not change its size or shift it under the finger.
+              padding: '3px',
               borderRadius: '10px',
               outline: isSelected ? `2px dashed ${tokens.fg}` : 'none',
               outlineOffset: '2px',
@@ -448,7 +713,7 @@ export const SheetOverlayLayer: React.FC<SheetOverlayLayerProps> = ({
               </span>
             )}
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+            <div style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: '4px' }}>
               {overlay.kind === 'text' && (
                 <input
                   type="text"
@@ -533,98 +798,15 @@ export const SheetOverlayLayer: React.FC<SheetOverlayLayerProps> = ({
               )}
 
               {overlay.kind === 'counter' && (
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '2px',
-                    padding: '2px',
-                    borderRadius: '10px',
-                    border: `1.5px solid ${tokens.line}`,
-                    background: 'var(--panel)',
-                    boxShadow: '0 2px 8px rgba(0,0,0,0.28)',
-                  }}
-                >
-                  <button
-                    type="button"
-                    data-testid={`${testIdPrefix}-overlay-dec-${overlay.id}`}
-                    aria-label={overlay.label ? `Decrease ${overlay.label}` : 'Decrease counter'}
-                    aria-disabled={editMode}
-                    onPointerDown={(e) => {
-                      if (!editMode) e.stopPropagation();
-                    }}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (editMode) {
-                        onSelectOverlay(overlay.id);
-                        return;
-                      }
-                      playTactileClick();
-                      adjustPlayerSheetOverlayCounter(sheetId, overlay.id, -1);
-                    }}
-                    style={{
-                      width: '44px',
-                      height: '44px',
-                      borderRadius: '8px',
-                      border: '1px solid var(--line)',
-                      background: 'var(--p3)',
-                      color: editMode ? 'var(--faint)' : 'var(--text)',
-                      fontSize: '18px',
-                      fontWeight: 700,
-                      cursor: editMode ? 'grab' : 'pointer',
-                      pointerEvents: editMode ? 'none' : 'auto',
-                    }}
-                  >
-                    −
-                  </button>
-                  <span
-                    data-testid={`${testIdPrefix}-overlay-val-${overlay.id}`}
-                    style={{
-                      minWidth: '34px',
-                      textAlign: 'center',
-                      fontFamily: 'var(--mono)',
-                      fontVariantNumeric: 'tabular-nums',
-                      fontSize: '15px',
-                      fontWeight: 700,
-                      color: tokens.fg,
-                      padding: '0 4px',
-                    }}
-                  >
-                    {overlay.value ?? 0}
-                  </span>
-                  <button
-                    type="button"
-                    data-testid={`${testIdPrefix}-overlay-inc-${overlay.id}`}
-                    aria-label={overlay.label ? `Increase ${overlay.label}` : 'Increase counter'}
-                    aria-disabled={editMode}
-                    onPointerDown={(e) => {
-                      if (!editMode) e.stopPropagation();
-                    }}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (editMode) {
-                        onSelectOverlay(overlay.id);
-                        return;
-                      }
-                      playTactileClick();
-                      adjustPlayerSheetOverlayCounter(sheetId, overlay.id, 1);
-                    }}
-                    style={{
-                      width: '44px',
-                      height: '44px',
-                      borderRadius: '8px',
-                      border: '1px solid var(--line)',
-                      background: 'var(--p3)',
-                      color: editMode ? 'var(--faint)' : 'var(--text)',
-                      fontSize: '18px',
-                      fontWeight: 700,
-                      cursor: editMode ? 'grab' : 'pointer',
-                      pointerEvents: editMode ? 'none' : 'auto',
-                    }}
-                  >
-                    +
-                  </button>
-                </div>
+                <CounterPin
+                  overlay={overlay}
+                  editMode={editMode}
+                  lineColor={tokens.line}
+                  valueColor={tokens.fg}
+                  testIdPrefix={testIdPrefix}
+                  onStep={(delta) => adjustPlayerSheetOverlayCounter(sheetId, overlay.id, delta)}
+                  onSetValue={(value) => updatePlayerSheetOverlay(sheetId, overlay.id, { value })}
+                />
               )}
 
               {isSelected && (
@@ -633,14 +815,28 @@ export const SheetOverlayLayer: React.FC<SheetOverlayLayerProps> = ({
                   data-overlay-delete="true"
                   data-testid={`${testIdPrefix}-overlay-del-${overlay.id}`}
                   aria-label="Delete pin"
-                  onPointerDown={(e) => e.stopPropagation()}
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    deletePressRef.current = overlay.id;
+                  }}
                   onClick={(e) => {
                     e.stopPropagation();
+                    // Only delete when the press began on this button (or a keyboard press, detail 0).
+                    // A touch that selected the pin can land its click here after the layout shifts.
+                    const pressedHere = deletePressRef.current === overlay.id;
+                    deletePressRef.current = null;
+                    if (!pressedHere && e.detail !== 0) return;
                     playTactileClick();
                     removePlayerSheetOverlay(sheetId, overlay.id);
                     onSelectOverlay(null);
                   }}
                   style={{
+                    // Sits outside the pin's own row so it never appears under the tap that selected the pin
+                    // (an in-row button shifted the centred pin and the touch's click landed on Delete).
+                    position: 'absolute',
+                    left: 'calc(100% + 8px)',
+                    top: '50%',
+                    transform: 'translateY(-50%)',
                     width: '44px',
                     height: '44px',
                     borderRadius: '8px',

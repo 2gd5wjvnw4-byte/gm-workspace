@@ -497,6 +497,9 @@ describe('Player character sheets (Stage 8c)', () => {
     fireEvent.click(dotBtn);
     expect(dotBtn.getAttribute('aria-pressed')).toBe('false');
 
+    // Stage 8i: −/+ stay hidden until the counter number is tapped
+    expect(screen.queryByTestId(`img-ovl-overlay-inc-${counterPin.id}`)).toBeNull();
+    fireEvent.click(screen.getByTestId(`img-ovl-overlay-val-${counterPin.id}`));
     fireEvent.click(screen.getByTestId(`img-ovl-overlay-inc-${counterPin.id}`));
     fireEvent.click(screen.getByTestId(`img-ovl-overlay-inc-${counterPin.id}`));
     fireEvent.click(screen.getByTestId(`img-ovl-overlay-dec-${counterPin.id}`));
