@@ -234,6 +234,19 @@ describe('Counter pins (Stage 8i)', () => {
     expect(remove).toHaveBeenCalledWith('s1', ID);
   });
 
+  it('an abandoned press on × is forgotten once the pin itself is pressed', () => {
+    renderLayer(true, ID);
+    const del = screen.getByTestId(`${P}-overlay-del-${ID}`);
+    const pin = screen.getByTestId(`${P}-overlay-${ID}`);
+    // Press × then slide off: pointerdown with no click.
+    fireEvent.pointerDown(del, { clientX: 5, clientY: 5 });
+    // Later tap on the pin whose click lands on × after a layout shift.
+    fireEvent.pointerDown(pin, { clientX: 1, clientY: 1 });
+    fireEvent.pointerUp(pin, { clientX: 1, clientY: 1 });
+    fireEvent.click(del, { detail: 1 });
+    expect(remove).not.toHaveBeenCalled();
+  });
+
   it('delete × still works from the keyboard (click with detail 0)', () => {
     renderLayer(true, ID);
     fireEvent.click(screen.getByTestId(`${P}-overlay-del-${ID}`), { detail: 0 });

@@ -579,6 +579,8 @@ export const SheetOverlayLayer: React.FC<SheetOverlayLayerProps> = ({
     if (!editMode) return;
     const targetEl = e.target as HTMLElement | null;
     if (targetEl?.closest('[data-overlay-delete="true"]')) return;
+    // A press on the pin itself means any earlier press on × was abandoned; forget it.
+    deletePressRef.current = null;
 
     if (typeof e.currentTarget.setPointerCapture === 'function') {
       try {
