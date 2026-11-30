@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   addDieToPool,
   formatDicePool,
@@ -17,6 +17,56 @@ import {
   type DiceColorStyleId,
 } from '../lib/dice3d';
 import { useCampaignStore } from '../store/campaignStore';
+
+export interface TrayPosition {
+  x: number;
+  y: number;
+}
+
+export const DICE_TRAY_POS_KEY = 'gm-dice-tray-pos';
+const EDGE_GAP = 8;
+
+/** Keep the tray's top-left corner so the whole tray stays inside the viewport. */
+export function clampTrayPosition(
+  pos: TrayPosition,
+  size: { width: number; height: number },
+  viewport: { width: number; height: number }
+): TrayPosition {
+  const maxX = Math.max(EDGE_GAP, viewport.width - size.width - EDGE_GAP);
+  const maxY = Math.max(EDGE_GAP, viewport.height - size.height - EDGE_GAP);
+  return {
+    x: Math.min(Math.max(pos.x, EDGE_GAP), maxX),
+    y: Math.min(Math.max(pos.y, EDGE_GAP), maxY),
+  };
+}
+
+export function loadTrayPosition(): TrayPosition | null {
+  try {
+    const raw = localStorage.getItem(DICE_TRAY_POS_KEY);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      Number.isFinite((parsed as TrayPosition).x) &&
+      Number.isFinite((parsed as TrayPosition).y)
+    ) {
+      return { x: (parsed as TrayPosition).x, y: (parsed as TrayPosition).y };
+    }
+  } catch {
+    // Storage blocked or bad JSON: fall back to the default spot.
+  }
+  return null;
+}
+
+function saveTrayPosition(pos: TrayPosition | null): void {
+  try {
+    if (pos) localStorage.setItem(DICE_TRAY_POS_KEY, JSON.stringify(pos));
+    else localStorage.removeItem(DICE_TRAY_POS_KEY);
+  } catch {
+    // Storage blocked: position just will not survive a reload.
+  }
+}
 
 export interface DiceTrayPanelProps {
   open: boolean;
@@ -46,6 +96,105 @@ export const DiceTrayPanel: React.FC<DiceTrayPanelProps> = ({
 
   const mountedRef = useRef(true);
   const rollSeqRef = useRef(0);
+
+  // null = default spot (bottom center). Otherwise the tray's top-left in px.
+  const [pos, setPos] = useState<TrayPosition | null>(() => loadTrayPosition());
+  const trayRef = useRef<HTMLElement | null>(null);
+  const dragRef = useRef<{
+    pointerId: number;
+    offsetX: number;
+    offsetY: number;
+    startX: number;
+    startY: number;
+    moved: boolean;
+    latest: TrayPosition | null;
+  } | null>(null);
+  const lastGripTapRef = useRef<number>(0);
+
+  const clampToViewport = useCallback((p: TrayPosition): TrayPosition => {
+    const rect = trayRef.current?.getBoundingClientRect();
+    return clampTrayPosition(
+      p,
+      { width: rect?.width ?? 0, height: rect?.height ?? 0 },
+      { width: window.innerWidth, height: window.innerHeight }
+    );
+  }, []);
+
+  // Re-clamp when the tray opens and whenever the window size changes (rotate, split view).
+  useLayoutEffect(() => {
+    if (!open) return;
+    const reclamp = () => {
+      setPos((prev) => {
+        if (!prev) return prev;
+        const next = clampToViewport(prev);
+        return next.x === prev.x && next.y === prev.y ? prev : next;
+      });
+    };
+    reclamp();
+    window.addEventListener('resize', reclamp);
+    // The tray grows when dice badges appear; re-clamp so it never spills off screen.
+    const observer =
+      typeof ResizeObserver !== 'undefined' && trayRef.current
+        ? new ResizeObserver(reclamp)
+        : null;
+    if (observer && trayRef.current) observer.observe(trayRef.current);
+    return () => {
+      window.removeEventListener('resize', reclamp);
+      observer?.disconnect();
+    };
+  }, [open, clampToViewport]);
+
+  const handleGripPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    const rect = trayRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    e.preventDefault();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Synthetic events in tests may not support capture.
+    }
+    dragRef.current = {
+      pointerId: e.pointerId,
+      offsetX: e.clientX - rect.left,
+      offsetY: e.clientY - rect.top,
+      startX: e.clientX,
+      startY: e.clientY,
+      moved: false,
+      latest: null,
+    };
+  };
+
+  const handleGripPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    if (!drag.moved && Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) <= 4) return;
+    drag.moved = true;
+    const next = clampToViewport({ x: e.clientX - drag.offsetX, y: e.clientY - drag.offsetY });
+    drag.latest = next;
+    setPos(next);
+  };
+
+  const handleGripPointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    dragRef.current = null;
+    if (drag.moved) {
+      if (drag.latest) saveTrayPosition(drag.latest);
+      lastGripTapRef.current = 0;
+      return;
+    }
+    // A tap with no movement: two taps within 350 ms reset to the default spot.
+    // Manual detection because iPad Safari does not reliably fire dblclick with touch-action: none.
+    if (e.type !== 'pointerup') return;
+    const now = Date.now();
+    if (now - lastGripTapRef.current < 350) {
+      lastGripTapRef.current = 0;
+      setPos(null);
+      saveTrayPosition(null);
+    } else {
+      lastGripTapRef.current = now;
+    }
+  };
 
   useEffect(() => {
     mountedRef.current = true;
@@ -145,13 +294,20 @@ export const DiceTrayPanel: React.FC<DiceTrayPanelProps> = ({
 
   return (
     <section
+      ref={trayRef}
       data-testid="dice-tray-panel"
+      data-moved={pos ? 'true' : 'false'}
       aria-label="Dice roller tray"
       style={{
         position: 'fixed',
-        left: '50%',
-        transform: 'translateX(-50%)',
-        bottom: deskMode ? '16px' : '74px',
+        ...(pos
+          ? // max-content stops the tray from shrinking when parked near the right edge.
+            { left: `${pos.x}px`, top: `${pos.y}px`, width: 'max-content' }
+          : {
+              left: '50%',
+              transform: 'translateX(-50%)',
+              bottom: deskMode ? '16px' : '74px',
+            }),
         zIndex: 60,
         maxWidth: 'calc(100vw - 24px)',
         background: 'var(--panel)',
@@ -165,6 +321,48 @@ export const DiceTrayPanel: React.FC<DiceTrayPanelProps> = ({
         boxSizing: 'border-box',
       }}
     >
+      {/* Grip: drag to move the tray, double-tap to reset it to bottom center */}
+      <div
+        data-testid="dice-tray-grip"
+        role="button"
+        tabIndex={0}
+        aria-label="Move dice tray. Double-tap to reset position."
+        title="Drag to move · double-tap to reset"
+        onPointerDown={handleGripPointerDown}
+        onPointerMove={handleGripPointerMove}
+        onPointerUp={handleGripPointerEnd}
+        onPointerCancel={handleGripPointerEnd}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            setPos(null);
+            saveTrayPosition(null);
+          }
+        }}
+        style={{
+          height: '36px',
+          margin: '-10px -10px -6px',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          cursor: 'grab',
+          touchAction: 'none',
+          userSelect: 'none',
+          WebkitUserSelect: 'none',
+        }}
+      >
+        <span
+          aria-hidden="true"
+          style={{
+            width: '44px',
+            height: '5px',
+            borderRadius: '999px',
+            background: 'var(--line2)',
+            display: 'block',
+          }}
+        />
+      </div>
+
       {/* Row 1: Single-row dice buttons */}
       <div
         data-testid="dice-tray-buttons"
