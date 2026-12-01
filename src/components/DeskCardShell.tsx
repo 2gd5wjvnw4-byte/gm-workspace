@@ -1,4 +1,5 @@
-import React, { useRef, useState } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   DESK_CARD_HEADER_HEIGHT,
   DESK_GRID_SIZE,
@@ -12,7 +13,7 @@ import { PAN_THRESHOLD_PX } from '../lib/panzoom';
 import type { DeskCardRecord } from '../storage/types';
 
 const INTERACTIVE_TAP_SELECTOR =
-  'button, input, select, textarea, a, label, [role="button"], [role="switch"], [role="checkbox"], [contenteditable="true"], [data-testid^="desk-card-resize-"], [data-testid="node-map-canvas"]';
+  'button, input, select, textarea, a, label, [role="button"], [data-desk-card-menu], [role="switch"], [role="checkbox"], [contenteditable="true"], [data-testid^="desk-card-resize-"], [data-testid="node-map-canvas"]';
 
 export function measureCardBodyOverflowPx(
   bodyEl: HTMLElement | null,
@@ -70,21 +71,66 @@ export interface DeskCardShellProps {
 
 const CORNERS: DeskResizeCorner[] = ['nw', 'ne', 'sw', 'se'];
 
-const CARD_TYPE_BADGES: Record<DeskCardRecord['type'], string> = {
-  scene: 'SCENE',
+// Card type shows as a coloured dot; its name heads the ⋯ menu.
+const CARD_TYPE_DOTS: Record<DeskCardRecord['type'], string> = {
+  scene: 'accent',
+  'scene-list': 'accent',
+  sheet: 'teal',
+  tracker: 'gold',
+  clocks: 'red',
+  timeline: 'red',
+  'clue-matrix': 'red',
+  factions: 'red',
+  'random-tables': 'red',
+  pdf: 'blue',
+  page: 'blue',
+  map: 'violet',
+  'node-map': 'violet',
+  notes: 'muted',
+};
+
+const CARD_TYPE_NAMES: Record<DeskCardRecord['type'], string> = {
+  scene: 'Scene',
   pdf: 'PDF',
-  page: 'PAGE',
-  sheet: 'SHEET',
-  tracker: 'TRACKER',
-  'scene-list': 'LIST',
-  'node-map': 'NODES',
-  map: 'MAP',
-  'random-tables': 'TABLES',
-  factions: 'FACTIONS',
-  timeline: 'TIMELINE',
-  clocks: 'CLOCKS',
-  'clue-matrix': 'CLUES',
-  notes: 'NOTES',
+  page: 'Page',
+  sheet: 'Sheet',
+  tracker: 'Tracker',
+  'scene-list': 'Scene List',
+  'node-map': 'Node Map',
+  map: 'Map',
+  'random-tables': 'Tables',
+  factions: 'Factions',
+  timeline: 'Timeline',
+  clocks: 'Clocks',
+  'clue-matrix': 'Clues',
+  notes: 'Notes',
+};
+
+const headerIconButtonStyle = (active: boolean): React.CSSProperties => ({
+  width: '44px',
+  height: '44px',
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  background: active ? 'var(--p3)' : 'transparent',
+  border: 'none',
+  borderRadius: '8px',
+  color: 'var(--muted)',
+  fontSize: '18px',
+  fontWeight: 700,
+  cursor: 'pointer',
+});
+
+// A card body renders <DeskCardHeaderActions> to put its own controls in the
+// card's title row. A portal keeps the controls owned by the body (its state,
+// its handlers) while they show up in the shell's row.
+const DeskCardHeaderSlotContext = createContext<HTMLElement | null>(null);
+
+export const DeskCardHeaderActions: React.FC<{ children?: React.ReactNode }> = ({
+  children,
+}) => {
+  const slotEl = useContext(DeskCardHeaderSlotContext);
+  return slotEl ? createPortal(children, slotEl) : null;
 };
 
 export const DeskCardShell: React.FC<DeskCardShellProps> = ({
@@ -112,6 +158,26 @@ export const DeskCardShell: React.FC<DeskCardShellProps> = ({
   } | null>(null);
   const lastTapRef = useRef<DeskTapRecord | null>(null);
   const lastPointerDoubleTapTimeRef = useRef<number>(0);
+  const [headerSlotEl, setHeaderSlotEl] = useState<HTMLDivElement | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuAreaRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (menuAreaRef.current?.contains(e.target as Node)) return;
+      setMenuOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [menuOpen]);
 
   const measureBodyOverflow = (): number => {
     return measureCardBodyOverflowPx(bodyRef.current, card.height);
@@ -355,7 +421,7 @@ export const DeskCardShell: React.FC<DeskCardShellProps> = ({
         userSelect: 'none',
       }}
     >
-      {/* Card Title Bar (Drag Handle) */}
+      {/* Card Title Bar (Drag Handle): type dot, title, card's own slot, ⋯ menu, × */}
       <div
         data-testid={`desk-card-header-${card.id}`}
         onPointerDown={handleHeaderPointerDown}
@@ -367,9 +433,8 @@ export const DeskCardShell: React.FC<DeskCardShellProps> = ({
           minHeight: `${DESK_CARD_HEADER_HEIGHT}px`,
           display: 'flex',
           alignItems: 'center',
-          justifyContent: 'space-between',
           gap: '8px',
-          padding: '0 22px 0 24px',
+          padding: '0 4px 0 14px',
           background: 'var(--p2)',
           borderBottom: card.minimized ? 'none' : '1px solid var(--line)',
           borderRadius: card.minimized ? '11px' : '11px 11px 0 0',
@@ -377,71 +442,63 @@ export const DeskCardShell: React.FC<DeskCardShellProps> = ({
           touchAction: 'none',
         }}
       >
-        <div
+        <span
+          data-testid={`desk-card-dot-${card.id}`}
+          data-dot-color={isMissingTarget ? 'gold' : CARD_TYPE_DOTS[card.type]}
+          aria-hidden="true"
           style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-            minWidth: 0,
+            width: '9px',
+            height: '9px',
+            borderRadius: '50%',
+            flexShrink: 0,
+            background: `var(--${isMissingTarget ? 'gold' : CARD_TYPE_DOTS[card.type]})`,
+          }}
+        />
+        <span
+          data-testid={`desk-card-title-${card.id}`}
+          style={{
             flex: 1,
+            minWidth: 0,
+            fontSize: '14px',
+            fontWeight: 700,
+            color: 'var(--text)',
+            whiteSpace: 'nowrap',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
           }}
         >
+          {card.title}
+        </span>
+        {card.followCurrentScene && (
           <span
             style={{
               fontFamily: 'var(--mono)',
-              fontSize: '11px',
+              fontSize: '10px',
               fontWeight: 700,
-              letterSpacing: '0.08em',
-              textTransform: 'uppercase',
-              padding: '2px 6px',
-              borderRadius: '5px',
-              background: isMissingTarget ? 'var(--goldBg)' : 'var(--accentBg)',
-              color: isMissingTarget ? 'var(--gold)' : 'var(--accent)',
-              border: isMissingTarget
-                ? '1px solid var(--goldLine)'
-                : '1px solid var(--line)',
+              padding: '2px 5px',
+              borderRadius: '4px',
+              background: 'var(--tealBg)',
+              color: 'var(--teal)',
+              border: '1px solid var(--tealLine)',
               flexShrink: 0,
             }}
           >
-            {CARD_TYPE_BADGES[card.type]}
+            FOLLOW
           </span>
-          <span
-            data-testid={`desk-card-title-${card.id}`}
-            style={{
-              fontSize: '14px',
-              fontWeight: 700,
-              color: 'var(--text)',
-              whiteSpace: 'nowrap',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-            }}
-          >
-            {card.title}
-          </span>
-          {card.followCurrentScene && (
-            <span
-              style={{
-                fontFamily: 'var(--mono)',
-                fontSize: '10px',
-                fontWeight: 700,
-                padding: '2px 5px',
-                borderRadius: '4px',
-                background: 'var(--tealBg)',
-                color: 'var(--teal)',
-                border: '1px solid var(--tealLine)',
-                flexShrink: 0,
-              }}
-            >
-              FOLLOW
-            </span>
-          )}
-        </div>
+        )}
+
+        {/* Slot: card bodies portal their own title-row controls here (DeskCardHeaderActions) */}
+        <div
+          ref={setHeaderSlotEl}
+          data-testid={`desk-card-header-slot-${card.id}`}
+          style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}
+        />
 
         <div
+          ref={menuAreaRef}
           style={{
             display: 'flex',
             alignItems: 'center',
-            gap: '2px',
             flexShrink: 0,
             position: 'relative',
             zIndex: 6,
@@ -449,30 +506,18 @@ export const DeskCardShell: React.FC<DeskCardShellProps> = ({
         >
           <button
             type="button"
-            data-testid={`desk-card-minimize-${card.id}`}
-            aria-label={card.minimized ? 'Restore card' : 'Minimize card'}
-            aria-pressed={card.minimized}
+            data-testid={`desk-card-menu-btn-${card.id}`}
+            aria-label="Card menu"
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
             onClick={(e) => {
               e.stopPropagation();
               onBringToFront(card.id);
-              onToggleMinimize(card.id);
+              setMenuOpen((open) => !open);
             }}
-            style={{
-              width: '44px',
-              height: '44px',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              background: 'transparent',
-              border: 'none',
-              borderRadius: '8px',
-              color: 'var(--muted)',
-              fontSize: '16px',
-              fontWeight: 700,
-              cursor: 'pointer',
-            }}
+            style={headerIconButtonStyle(menuOpen)}
           >
-            {card.minimized ? '▢' : '−'}
+            ⋯
           </button>
           <button
             type="button"
@@ -482,23 +527,78 @@ export const DeskCardShell: React.FC<DeskCardShellProps> = ({
               e.stopPropagation();
               onClose(card.id);
             }}
-            style={{
-              width: '44px',
-              height: '44px',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              background: 'transparent',
-              border: 'none',
-              borderRadius: '8px',
-              color: 'var(--muted)',
-              fontSize: '18px',
-              fontWeight: 700,
-              cursor: 'pointer',
-            }}
+            style={{ ...headerIconButtonStyle(false), fontSize: '16px' }}
           >
             ×
           </button>
+
+          {menuOpen && (
+            <div
+              role="menu"
+              data-desk-card-menu="true"
+              data-testid={`desk-card-menu-${card.id}`}
+              onPointerDown={(e) => e.stopPropagation()}
+              style={{
+                position: 'absolute',
+                top: 'calc(100% + 4px)',
+                right: 0,
+                minWidth: '180px',
+                display: 'flex',
+                flexDirection: 'column',
+                padding: '4px',
+                borderRadius: '10px',
+                background: 'var(--panel)',
+                border: '1px solid var(--line2)',
+                boxShadow: '0 10px 28px rgba(0, 0, 0, 0.35)',
+                cursor: 'default',
+              }}
+            >
+              <div
+                data-testid={`desk-card-menu-type-${card.id}`}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  padding: '8px 10px',
+                  fontFamily: 'var(--mono)',
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  letterSpacing: '0.08em',
+                  textTransform: 'uppercase',
+                  color: 'var(--muted)',
+                }}
+              >
+                {CARD_TYPE_NAMES[card.type]}
+              </div>
+              <button
+                type="button"
+                role="menuitem"
+                data-testid={`desk-card-minimize-${card.id}`}
+                aria-label={card.minimized ? 'Restore card' : 'Minimize card'}
+                aria-pressed={card.minimized}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setMenuOpen(false);
+                  onBringToFront(card.id);
+                  onToggleMinimize(card.id);
+                }}
+                style={{
+                  minHeight: '44px',
+                  padding: '0 10px',
+                  textAlign: 'left',
+                  background: 'transparent',
+                  border: 'none',
+                  borderRadius: '8px',
+                  color: 'var(--text)',
+                  fontSize: '14px',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                {card.minimized ? 'Restore' : 'Minimize'}
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
@@ -556,7 +656,9 @@ export const DeskCardShell: React.FC<DeskCardShellProps> = ({
               </div>
             </div>
           ) : (
-            children
+            <DeskCardHeaderSlotContext.Provider value={headerSlotEl}>
+              {children}
+            </DeskCardHeaderSlotContext.Provider>
           )}
         </div>
       )}

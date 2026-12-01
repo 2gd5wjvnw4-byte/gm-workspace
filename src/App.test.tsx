@@ -2294,12 +2294,17 @@ describe('GM Workspace App Shell, Themes, Campaigns, and Import UI', () => {
     expect(fitVp.scale).toBeLessThanOrEqual(1);
 
     // G11: Minimize collapses card body to title bar (44px) and restores; Close removes card
-    const minBtn = screen.getByTestId(`desk-card-minimize-${sceneCard.id}`);
+    // Minimize lives in the card's ⋯ menu
     expect(screen.getByTestId(`desk-card-body-${sceneCard.id}`)).toBeInTheDocument();
-    fireEvent.click(minBtn);
+    fireEvent.click(screen.getByTestId(`desk-card-menu-btn-${sceneCard.id}`));
+    expect(screen.getByTestId(`desk-card-menu-type-${sceneCard.id}`)).toHaveTextContent('Scene');
+    fireEvent.click(screen.getByTestId(`desk-card-minimize-${sceneCard.id}`));
+    expect(screen.queryByTestId(`desk-card-menu-${sceneCard.id}`)).not.toBeInTheDocument();
     expect(screen.queryByTestId(`desk-card-body-${sceneCard.id}`)).not.toBeInTheDocument();
     expect(sceneCardEl).toHaveAttribute('data-minimized', 'true');
-    fireEvent.click(minBtn);
+    fireEvent.click(screen.getByTestId(`desk-card-menu-btn-${sceneCard.id}`));
+    expect(screen.getByTestId(`desk-card-minimize-${sceneCard.id}`)).toHaveTextContent('Restore');
+    fireEvent.click(screen.getByTestId(`desk-card-minimize-${sceneCard.id}`));
     expect(screen.getByTestId(`desk-card-body-${sceneCard.id}`)).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId(`desk-card-close-${sheetCard.id}`));
@@ -3273,10 +3278,10 @@ describe('GM Workspace App Shell, Themes, Campaigns, and Import UI', () => {
       value: 800,
     });
 
-    // Double-tapping an interactive button inside cardA (minimize) must NOT expand or zoom cardA
+    // Double-tapping an interactive button inside cardA (⋯ menu) must NOT expand or zoom cardA
     const vpBeforeBtn = { ...useCampaignStore.getState().live!.desk!.viewport };
-    const minBtn = screen.getByTestId(`desk-card-minimize-${cardA.id}`);
-    fireEvent.doubleClick(minBtn);
+    const menuBtn = screen.getByTestId(`desk-card-menu-btn-${cardA.id}`);
+    fireEvent.doubleClick(menuBtn);
     expect(cardAEl).toHaveAttribute('data-expanded', 'false');
     expect(useCampaignStore.getState().live!.desk!.viewport).toEqual(vpBeforeBtn);
 
@@ -3322,6 +3327,7 @@ describe('GM Workspace App Shell, Themes, Campaigns, and Import UI', () => {
     expect(cardAEl.style.height).toBe('320px');
 
     // Minimized card double-tap un-minimizes it and focuses viewport
+    fireEvent.click(screen.getByTestId(`desk-card-menu-btn-${cardB.id}`));
     fireEvent.click(screen.getByTestId(`desk-card-minimize-${cardB.id}`));
     expect(screen.getByTestId(`desk-card-${cardB.id}`)).toHaveAttribute(
       'data-minimized',
