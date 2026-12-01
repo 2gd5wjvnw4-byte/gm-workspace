@@ -7,6 +7,17 @@ import type { DeskCardRecord } from '../storage/types';
 import { useCampaignStore } from '../store/campaignStore';
 import { EntitySheetContent } from './EntitySheetContent';
 import { PlayerSheetView } from './PlayerSheetView';
+import {
+  DeskCardHeaderActions,
+  DeskCardMenuItem,
+  useDeskCardTitle,
+  useDeskCardWidth,
+} from './DeskCardShell';
+
+// The ▾ sheet picker (50 px) joins the title row from this card width up, so
+// the name keeps ≥ 85 px beside the sheet's own controls. Narrower cards get
+// "Change sheet…" in ⋯ instead.
+const SHEET_PICKER_ROW_MIN_WIDTH = 440;
 
 export interface DeskSheetCardBodyProps {
   card: DeskCardRecord;
@@ -84,18 +95,28 @@ export const DeskSheetCardBody: React.FC<DeskSheetCardBodyProps> = ({
     : null;
   const resolvedIsPlayerSheet = Boolean(resolvedTargetId && playerSheetIds.has(resolvedTargetId));
 
+  // The sheet's name and kind show in the card's own title, which stays a drag
+  // handle. Hidden in Solo: the card's masked title shows instead.
+  useDeskCardTitle(
+    isTargetHiddenInSolo ? null : resolvedOption?.name ?? null,
+    isTargetHiddenInSolo ? null : resolvedOption?.badge ?? null
+  );
+
   const [pickerOpen, setPickerOpen] = useState(false);
-  const pickerAreaRef = useRef<HTMLDivElement | null>(null);
+  const pickerTriggerRef = useRef<HTMLDivElement | null>(null);
+  const pickerListRef = useRef<HTMLDivElement | null>(null);
+  // Narrow cards keep the ▾ out of the title row (it goes into ⋯) so the name
+  // stays readable. Outside a Desk card (null width) it stays in place.
+  const deskWidth = useDeskCardWidth();
+  const pickerInRow = deskWidth == null || deskWidth >= SHEET_PICKER_ROW_MIN_WIDTH;
 
   useEffect(() => {
     if (!pickerOpen) return;
     const onPointerDown = (e: PointerEvent) => {
-      if (
-        pickerAreaRef.current &&
-        !pickerAreaRef.current.contains(e.target as Node)
-      ) {
-        setPickerOpen(false);
-      }
+      const target = e.target as Node;
+      if (pickerTriggerRef.current?.contains(target)) return;
+      if (pickerListRef.current?.contains(target)) return;
+      setPickerOpen(false);
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -123,12 +144,13 @@ export const DeskSheetCardBody: React.FC<DeskSheetCardBodyProps> = ({
       }}
     >
       {(allOptions.length > 0 || isTargetHiddenInSolo) && (
+        <DeskCardHeaderActions>
+        {pickerInRow ? (
         <div
-          ref={pickerAreaRef}
+          ref={pickerTriggerRef}
           style={{
             display: 'flex',
             alignItems: 'center',
-            gap: '8px',
             flexShrink: 0,
             position: 'relative',
           }}
@@ -144,106 +166,46 @@ export const DeskSheetCardBody: React.FC<DeskSheetCardBodyProps> = ({
               setPickerOpen((v) => !v);
             }}
             style={{
-              flex: 1,
-              minWidth: 0,
+              width: '44px',
               height: '44px',
-              padding: '0 10px',
+              padding: 0,
               borderRadius: '8px',
-              border: pickerOpen
-                ? '1px solid var(--accent)'
-                : '1px solid var(--line)',
-              background: 'var(--bg)',
-              color: 'var(--text)',
+              border: pickerOpen ? '1px solid var(--accent)' : '1px solid var(--line)',
+              background: pickerOpen ? 'var(--accentBg)' : 'var(--p3)',
+              color: pickerOpen ? 'var(--accent)' : 'var(--text)',
               display: 'flex',
               alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: '8px',
+              justifyContent: 'center',
+              fontSize: '14px',
               cursor: 'pointer',
-              textAlign: 'left',
             }}
           >
-            <span
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-                minWidth: 0,
-              }}
-            >
-              {isTargetHiddenInSolo ? (
-                <>
-                  <span
-                    style={{
-                      fontFamily: 'var(--mono)',
-                      fontSize: '12px',
-                      color: 'var(--violet)',
-                      flexShrink: 0,
-                    }}
-                  >
-                    ???
-                  </span>
-                  <span
-                    style={{
-                      fontSize: '13px',
-                      fontWeight: 600,
-                      whiteSpace: 'nowrap',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                    }}
-                  >
-                    Hidden Character
-                  </span>
-                </>
-              ) : resolvedOption ? (
-                <>
-                  <span
-                    style={{
-                      fontFamily: 'var(--mono)',
-                      fontSize: '12px',
-                      color: 'var(--accent)',
-                      flexShrink: 0,
-                    }}
-                  >
-                    {resolvedOption.badge}
-                  </span>
-                  <span
-                    style={{
-                      fontSize: '13px',
-                      fontWeight: 600,
-                      whiteSpace: 'nowrap',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                    }}
-                  >
-                    {resolvedOption.name}
-                  </span>
-                </>
-              ) : (
-                <span style={{ fontSize: '13px', color: 'var(--muted)' }}>
-                  Pick a sheet
-                </span>
-              )}
-            </span>
-            <span
-              aria-hidden="true"
-              style={{
-                fontSize: '12px',
-                color: 'var(--muted)',
-                flexShrink: 0,
-              }}
-            >
-              {pickerOpen ? '▴' : '▾'}
-            </span>
+            {pickerOpen ? '▴' : '▾'}
           </button>
+        </div>
+        ) : (
+          <DeskCardMenuItem
+            testId={`desk-sheet-picker-btn-${card.id}`}
+            onSelect={() => {
+              playTactileClick();
+              setPickerOpen(true);
+            }}
+          >
+            Change sheet…
+          </DeskCardMenuItem>
+        )}
+        </DeskCardHeaderActions>
+      )}
 
           {pickerOpen && (
             <div
+              ref={pickerListRef}
               data-testid={`desk-sheet-picker-menu-${card.id}`}
               role="listbox"
               aria-label="Character sheet options"
               style={{
                 position: 'absolute',
-                top: 'calc(100% + 6px)',
+                top: 0,
                 left: 0,
                 right: 0,
                 maxHeight: '260px',
@@ -363,8 +325,6 @@ export const DeskSheetCardBody: React.FC<DeskSheetCardBodyProps> = ({
               })}
             </div>
           )}
-        </div>
-      )}
 
       {isTargetHiddenInSolo ? (
         <div

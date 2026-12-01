@@ -2,6 +2,11 @@ import React from 'react';
 import { pdfToPrintedPage, printedToPdfPage } from '../lib/pdf';
 import type { DeskCardRecord } from '../storage/types';
 import { useCampaignStore } from '../store/campaignStore';
+import { DeskCardHeaderActions, DeskCardMenuItem, DeskCardMenuNote } from './DeskCardShell';
+
+// "Go to in PDF" (~116 px) fits in the title row from this card width up
+// (row space = card width − 151 px), leaving ≥ 93 px of title.
+const PAGE_CARD_BUTTON_MIN_WIDTH = 360;
 import { DeskPdfCanvas, useSharedCampaignPdf } from './DeskPdfCanvas';
 
 export interface DeskPageCardBodyProps {
@@ -80,47 +85,42 @@ export const DeskPageCardBody: React.FC<DeskPageCardBodyProps> = ({
         gap: '8px',
       }}
     >
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: '8px',
-          flexShrink: 0,
-        }}
-      >
-        <span
-          data-testid={`desk-page-number-${card.id}`}
-          style={{
-            fontFamily: 'var(--mono)',
-            fontSize: '12px',
-            fontWeight: 700,
-            color: 'var(--text)',
-          }}
-        >
+      {/* The card title already names the page; the full readout sits in ⋯ */}
+      <DeskCardHeaderActions>
+        <DeskCardMenuNote testId={`desk-page-number-${card.id}`}>
           Page {displayPrintedPage}
           {pageOffset !== 0 ? ` (PDF p.${pdfPage})` : ''}
-        </span>
-
-        <button
-          type="button"
-          data-testid={`desk-page-goto-pdf-${card.id}`}
-          onClick={() => onGoToInPdf(displayPrintedPage)}
-          style={{
-            height: '44px',
-            padding: '0 12px',
-            borderRadius: '8px',
-            border: '1px solid var(--accent)',
-            background: 'var(--accentBg)',
-            color: 'var(--accent)',
-            fontSize: '12px',
-            fontWeight: 700,
-            cursor: 'pointer',
-          }}
-        >
-          Go to in PDF
-        </button>
-      </div>
+        </DeskCardMenuNote>
+        {card.width >= PAGE_CARD_BUTTON_MIN_WIDTH ? (
+            <button
+              type="button"
+              data-testid={`desk-page-goto-pdf-${card.id}`}
+              onClick={() => onGoToInPdf(displayPrintedPage)}
+              style={{
+                height: '44px',
+                padding: '0 12px',
+                borderRadius: '8px',
+                border: '1px solid var(--accent)',
+                background: 'var(--accentBg)',
+                color: 'var(--accent)',
+                fontSize: '12px',
+                fontWeight: 700,
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+                flexShrink: 0,
+              }}
+            >
+              Go to in PDF
+            </button>
+        ) : (
+          <DeskCardMenuItem
+            testId={`desk-page-goto-pdf-${card.id}`}
+            onSelect={() => onGoToInPdf(displayPrintedPage)}
+          >
+            Go to in PDF
+          </DeskCardMenuItem>
+        )}
+      </DeskCardHeaderActions>
 
       <DeskPdfCanvas
         cardId={card.id}

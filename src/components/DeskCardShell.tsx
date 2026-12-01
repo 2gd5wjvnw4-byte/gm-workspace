@@ -1,4 +1,13 @@
-import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { createPortal } from 'react-dom';
 import {
   DESK_CARD_HEADER_HEIGHT,
@@ -122,15 +131,116 @@ const headerIconButtonStyle = (active: boolean): React.CSSProperties => ({
 });
 
 // A card body renders <DeskCardHeaderActions> to put its own controls in the
-// card's title row. A portal keeps the controls owned by the body (its state,
-// its handlers) while they show up in the shell's row.
-const DeskCardHeaderSlotContext = createContext<HTMLElement | null>(null);
+// card's title row, and <DeskCardMenuItem> to add rows to its ⋯ menu. A portal
+// keeps the controls owned by the body (its state, its handlers) while they
+// show up in the shell. The other way, lifting every body's state up into
+// DeskCanvas, would be a much bigger rewrite.
+interface DeskCardTitle {
+  title: string;
+  subtitle: string | null;
+}
 
-export const DeskCardHeaderActions: React.FC<{ children?: React.ReactNode }> = ({
+interface DeskCardSlots {
+  headerEl: HTMLElement | null;
+  menuEl: HTMLElement | null;
+  cardWidth: number;
+  closeMenu: () => void;
+  setTitleOverride: (title: DeskCardTitle | null) => void;
+}
+
+const DeskCardSlotsContext = createContext<DeskCardSlots | null>(null);
+
+/** The card's width in Desk units, or null outside a Desk card. Bodies use it
+ * to decide which controls fit in the title row and which go into ⋯. */
+export const useDeskCardWidth = (): number | null =>
+  useContext(DeskCardSlotsContext)?.cardWidth ?? null;
+
+/** Shows this title (and a small line under it) in the card's own title row.
+ * The title stays part of the drag handle, unlike a portaled control. */
+export const useDeskCardTitle = (title: string | null, subtitle: string | null = null): void => {
+  const setTitleOverride = useContext(DeskCardSlotsContext)?.setTitleOverride;
+  useEffect(() => {
+    if (!setTitleOverride || title == null) return;
+    setTitleOverride({ title, subtitle });
+    return () => setTitleOverride(null);
+  }, [setTitleOverride, title, subtitle]);
+};
+
+export const DeskCardHeaderActions: React.FC<{ children?: React.ReactNode }> = ({ children }) => {
+  const slots = useContext(DeskCardSlotsContext);
+  // Outside a Desk card there is no title row: show the controls in place.
+  if (!slots) return <>{children}</>;
+  return slots.headerEl ? createPortal(children, slots.headerEl) : null;
+};
+
+export const deskCardMenuItemStyle: React.CSSProperties = {
+  minHeight: '44px',
+  padding: '0 10px',
+  textAlign: 'left',
+  background: 'transparent',
+  border: 'none',
+  borderRadius: '8px',
+  color: 'var(--text)',
+  fontSize: '14px',
+  fontWeight: 600,
+  cursor: 'pointer',
+};
+
+/** A tappable row in the card's ⋯ menu. Tapping it runs onSelect and closes the menu. */
+export const DeskCardMenuItem: React.FC<{
+  onSelect: () => void;
+  disabled?: boolean;
+  danger?: boolean;
+  testId?: string;
+  children?: React.ReactNode;
+}> = ({ onSelect, disabled = false, danger = false, testId, children }) => {
+  const slots = useContext(DeskCardSlotsContext);
+  if (!slots?.menuEl) return null;
+  return createPortal(
+    <button
+      type="button"
+      role="menuitem"
+      data-testid={testId}
+      disabled={disabled}
+      onClick={(e) => {
+        e.stopPropagation();
+        slots.closeMenu();
+        onSelect();
+      }}
+      style={{
+        ...deskCardMenuItemStyle,
+        color: disabled ? 'var(--faint)' : danger ? 'var(--red)' : 'var(--text)',
+        cursor: disabled ? 'default' : 'pointer',
+      }}
+    >
+      {children}
+    </button>,
+    slots.menuEl
+  );
+};
+
+/** A plain info line in the card's ⋯ menu (e.g. a file name). */
+export const DeskCardMenuNote: React.FC<{ testId?: string; children?: React.ReactNode }> = ({
+  testId,
   children,
 }) => {
-  const slotEl = useContext(DeskCardHeaderSlotContext);
-  return slotEl ? createPortal(children, slotEl) : null;
+  const slots = useContext(DeskCardSlotsContext);
+  if (!slots?.menuEl) return null;
+  return createPortal(
+    <div
+      data-testid={testId}
+      style={{
+        padding: '4px 10px 8px',
+        fontFamily: 'var(--mono)',
+        fontSize: '12px',
+        color: 'var(--muted)',
+        overflowWrap: 'anywhere',
+      }}
+    >
+      {children}
+    </div>,
+    slots.menuEl
+  );
 };
 
 export const DeskCardShell: React.FC<DeskCardShellProps> = ({
@@ -159,8 +269,42 @@ export const DeskCardShell: React.FC<DeskCardShellProps> = ({
   const lastTapRef = useRef<DeskTapRecord | null>(null);
   const lastPointerDoubleTapTimeRef = useRef<number>(0);
   const [headerSlotEl, setHeaderSlotEl] = useState<HTMLDivElement | null>(null);
+  const [menuSlotEl, setMenuSlotEl] = useState<HTMLDivElement | null>(null);
+  const [titleOverride, setTitleOverride] = useState<DeskCardTitle | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  // Where the ⋯ menu opens: below the button unless there is more room above,
+  // and never taller than the room it has (it scrolls instead).
+  const [menuPlacement, setMenuPlacement] = useState<{ up: boolean; maxHeight: number }>({
+    up: false,
+    maxHeight: 480,
+  });
+  const closeMenu = useCallback(() => setMenuOpen(false), []);
+  const slots = useMemo<DeskCardSlots>(
+    () => ({
+      headerEl: headerSlotEl,
+      menuEl: menuSlotEl,
+      cardWidth: card.width,
+      closeMenu,
+      setTitleOverride,
+    }),
+    [headerSlotEl, menuSlotEl, card.width, closeMenu]
+  );
   const menuAreaRef = useRef<HTMLDivElement | null>(null);
+
+  useLayoutEffect(() => {
+    if (!menuOpen || !menuAreaRef.current) return;
+    const btn = menuAreaRef.current.getBoundingClientRect();
+    const canvas = menuAreaRef.current.closest('[data-testid="desk-canvas"]');
+    const bounds = canvas
+      ? canvas.getBoundingClientRect()
+      : { top: 0, bottom: window.innerHeight };
+    const below = bounds.bottom - btn.bottom - 12;
+    const above = btn.top - bounds.top - 12;
+    const up = below < 240 && above > below;
+    // Screen px → card px: the card is drawn scaled by the Desk zoom.
+    const room = Math.max(96, (up ? above : below) / safeScale);
+    setMenuPlacement({ up, maxHeight: Math.round(room) });
+  }, [menuOpen, safeScale]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -433,8 +577,8 @@ export const DeskCardShell: React.FC<DeskCardShellProps> = ({
           minHeight: `${DESK_CARD_HEADER_HEIGHT}px`,
           display: 'flex',
           alignItems: 'center',
-          gap: '8px',
-          padding: '0 4px 0 14px',
+          gap: '6px',
+          padding: '0 20px 0 14px',
           background: 'var(--p2)',
           borderBottom: card.minimized ? 'none' : '1px solid var(--line)',
           borderRadius: card.minimized ? '11px' : '11px 11px 0 0',
@@ -455,19 +599,43 @@ export const DeskCardShell: React.FC<DeskCardShellProps> = ({
           }}
         />
         <span
-          data-testid={`desk-card-title-${card.id}`}
           style={{
             flex: 1,
             minWidth: 0,
-            fontSize: '14px',
-            fontWeight: 700,
-            color: 'var(--text)',
-            whiteSpace: 'nowrap',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
+            display: 'flex',
+            flexDirection: 'column',
+            justifyContent: 'center',
+            lineHeight: 1.15,
           }}
         >
-          {card.title}
+          <span
+            data-testid={`desk-card-title-${card.id}`}
+            style={{
+              fontSize: '14px',
+              fontWeight: 700,
+              color: 'var(--text)',
+              whiteSpace: 'nowrap',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+            }}
+          >
+            {titleOverride && !card.minimized ? titleOverride.title : card.title}
+          </span>
+          {titleOverride?.subtitle && !card.minimized && (
+            <span
+              data-testid={`desk-card-subtitle-${card.id}`}
+              style={{
+                fontFamily: 'var(--mono)',
+                fontSize: '11px',
+                color: 'var(--muted)',
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+              }}
+            >
+              {titleOverride.subtitle}
+            </span>
+          )}
         </span>
         {card.followCurrentScene && (
           <span
@@ -491,7 +659,7 @@ export const DeskCardShell: React.FC<DeskCardShellProps> = ({
         <div
           ref={setHeaderSlotEl}
           data-testid={`desk-card-header-slot-${card.id}`}
-          style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}
+          style={{ display: 'contents' }}
         />
 
         <div
@@ -540,9 +708,14 @@ export const DeskCardShell: React.FC<DeskCardShellProps> = ({
               onPointerDown={(e) => e.stopPropagation()}
               style={{
                 position: 'absolute',
-                top: 'calc(100% + 4px)',
+                ...(menuPlacement.up
+                  ? { bottom: 'calc(100% + 4px)' }
+                  : { top: 'calc(100% + 4px)' }),
                 right: 0,
                 minWidth: '180px',
+                maxHeight: `${menuPlacement.maxHeight}px`,
+                overflowY: 'auto',
+                touchAction: 'pan-y',
                 display: 'flex',
                 flexDirection: 'column',
                 padding: '4px',
@@ -570,6 +743,11 @@ export const DeskCardShell: React.FC<DeskCardShellProps> = ({
               >
                 {CARD_TYPE_NAMES[card.type]}
               </div>
+              <div
+                ref={setMenuSlotEl}
+                data-testid={`desk-card-menu-slot-${card.id}`}
+                style={{ display: 'contents' }}
+              />
               <button
                 type="button"
                 role="menuitem"
@@ -582,18 +760,7 @@ export const DeskCardShell: React.FC<DeskCardShellProps> = ({
                   onBringToFront(card.id);
                   onToggleMinimize(card.id);
                 }}
-                style={{
-                  minHeight: '44px',
-                  padding: '0 10px',
-                  textAlign: 'left',
-                  background: 'transparent',
-                  border: 'none',
-                  borderRadius: '8px',
-                  color: 'var(--text)',
-                  fontSize: '14px',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                }}
+                style={deskCardMenuItemStyle}
               >
                 {card.minimized ? 'Restore' : 'Minimize'}
               </button>
@@ -656,9 +823,7 @@ export const DeskCardShell: React.FC<DeskCardShellProps> = ({
               </div>
             </div>
           ) : (
-            <DeskCardHeaderSlotContext.Provider value={headerSlotEl}>
-              {children}
-            </DeskCardHeaderSlotContext.Provider>
+            <DeskCardSlotsContext.Provider value={slots}>{children}</DeskCardSlotsContext.Provider>
           )}
         </div>
       )}

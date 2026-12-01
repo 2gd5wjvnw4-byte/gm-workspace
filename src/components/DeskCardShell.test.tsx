@@ -1,6 +1,18 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { DeskCardHeaderActions, DeskCardShell } from './DeskCardShell';
+import {
+  DeskCardHeaderActions,
+  DeskCardMenuItem,
+  DeskCardMenuNote,
+  DeskCardShell,
+  useDeskCardTitle,
+  useDeskCardWidth,
+} from './DeskCardShell';
+
+const TitleFromBody = () => {
+  useDeskCardTitle('Mira Voss', 'PC · image');
+  return <span data-testid="width">{useDeskCardWidth()}</span>;
+};
 import type { DeskCardRecord } from '../storage/types';
 
 const baseCard = {
@@ -79,5 +91,44 @@ describe('DeskCardShell title row', () => {
     renderShell({ ...baseCard, type: 'scene' }, true);
     expect(screen.getByTestId('desk-card-dot-c1')).toHaveAttribute('data-dot-color', 'gold');
     expect(screen.getByTestId('desk-card-missing-flag')).toBeInTheDocument();
+  });
+
+  it('a body can set the title and subtitle, read the card width, and add ⋯ menu rows', () => {
+    const onSelect = vi.fn();
+    renderShell(
+      baseCard,
+      false,
+      <>
+        <TitleFromBody />
+        <DeskCardMenuNote testId="file-note">mira.png</DeskCardMenuNote>
+        <DeskCardMenuItem testId="del-item" danger onSelect={onSelect}>
+          Delete sheet
+        </DeskCardMenuItem>
+      </>
+    );
+    expect(screen.getByTestId('desk-card-title-c1')).toHaveTextContent('Mira Voss');
+    expect(screen.getByTestId('desk-card-subtitle-c1')).toHaveTextContent('PC · image');
+    expect(screen.getByTestId('width')).toHaveTextContent('280');
+    // the title stays inside the draggable header
+    expect(screen.getByTestId('desk-card-header-c1')).toContainElement(
+      screen.getByTestId('desk-card-title-c1')
+    );
+    expect(screen.queryByTestId('del-item')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('desk-card-menu-btn-c1'));
+    const menu = screen.getByTestId('desk-card-menu-c1');
+    expect(menu).toContainElement(screen.getByTestId('file-note'));
+    expect(menu).toContainElement(screen.getByTestId('del-item'));
+    fireEvent.click(screen.getByTestId('del-item'));
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('desk-card-menu-c1')).not.toBeInTheDocument();
+  });
+
+  it('outside a Desk card, header controls render in place', () => {
+    render(
+      <DeskCardHeaderActions>
+        <button type="button" data-testid="inline-btn">Go</button>
+      </DeskCardHeaderActions>
+    );
+    expect(screen.getByTestId('inline-btn')).toBeInTheDocument();
   });
 });

@@ -2739,14 +2739,18 @@ describe('GM Workspace App Shell, Themes, Campaigns, and Import UI', () => {
         'Airlock Map'
       );
 
-      // Detach page -> spawns a Page card at startPage + 2
+      // Detach page (in the card's ⋯ menu) -> spawns a Page card at startPage + 2
+      fireEvent.click(screen.getByTestId(`desk-card-menu-btn-${pdfCard.id}`));
       fireEvent.click(screen.getByTestId(`desk-pdf-detach-${pdfCard.id}`));
       const pageCard = useCampaignStore.getState().live!.desk!.cards.find((c) => c.type === 'page')!;
       expect(pageCard).toBeDefined();
       expect(pageCard.pageNumber).toBe(startPage + 2);
+      // The Page card's full readout sits in its ⋯ menu
+      fireEvent.click(screen.getByTestId(`desk-card-menu-btn-${pageCard.id}`));
       expect(screen.getByTestId(`desk-page-number-${pageCard.id}`)).toHaveTextContent(
         `Page ${startPage + 2}`
       );
+      fireEvent.click(screen.getByTestId(`desk-card-menu-btn-${pageCard.id}`));
 
       // Move PDF card to another page, then tap Go to in PDF on the Page card -> jumps PDF card back to startPage + 2
       fireEvent.click(screen.getByTestId(`desk-pdf-prev-${pdfCard.id}`));
@@ -2838,9 +2842,11 @@ describe('GM Workspace App Shell, Themes, Campaigns, and Import UI', () => {
       entities[0].name
     );
 
-    // Switch entity in Sheet card using the styled picker popover
-    const sheetPickerBtn = screen.getByTestId(`desk-sheet-picker-btn-${sheetCard.id}`);
-    fireEvent.click(sheetPickerBtn);
+    // Switch entity in Sheet card: on a narrow (default 360) card the picker is
+    // "Change sheet…" in the card's ⋯ menu; the list opens inside the card
+    fireEvent.click(screen.getByTestId(`desk-card-menu-btn-${sheetCard.id}`));
+    fireEvent.click(screen.getByTestId(`desk-sheet-picker-btn-${sheetCard.id}`));
+    expect(screen.queryByTestId(`desk-card-menu-${sheetCard.id}`)).toBeNull();
     expect(screen.getByTestId(`desk-sheet-picker-menu-${sheetCard.id}`)).toBeInTheDocument();
     fireEvent.click(
       screen.getByTestId(`desk-sheet-picker-option-${sheetCard.id}-${entities[1].id}`)
@@ -3016,9 +3022,11 @@ describe('GM Workspace App Shell, Themes, Campaigns, and Import UI', () => {
           '/ 20'
         );
       });
+      // Go to page lives in the card's ⋯ menu
+      fireEvent.click(screen.getByTestId(`desk-card-menu-btn-${pdfCard.id}`));
       const goToBtn = screen.getByTestId(`desk-pdf-goto-btn-${pdfCard.id}`);
       expect(goToBtn).toHaveTextContent('Go to');
-      expect(goToBtn.style.height).toBe('44px');
+      expect(goToBtn.style.minHeight).toBe('44px');
       fireEvent.click(goToBtn);
 
       expect(screen.getByTestId(`desk-pdf-goto-form-${pdfCard.id}`)).toBeInTheDocument();
@@ -3039,7 +3047,8 @@ describe('GM Workspace App Shell, Themes, Campaigns, and Import UI', () => {
       );
 
       // G6: Submitting printed page 10 with page_offset 2 jumps to printed p.10 (PDF p.12) and closes form
-      fireEvent.click(goToBtn);
+      fireEvent.click(screen.getByTestId(`desk-card-menu-btn-${pdfCard.id}`));
+      fireEvent.click(screen.getByTestId(`desk-pdf-goto-btn-${pdfCard.id}`));
       fireEvent.change(screen.getByTestId(`desk-pdf-goto-input-${pdfCard.id}`), {
         target: { value: '10' },
       });
@@ -3053,7 +3062,8 @@ describe('GM Workspace App Shell, Themes, Campaigns, and Import UI', () => {
       ).toBe(10);
 
       // G6 (clamp): Submitting printed page 999 clamps to max PDF page 20 -> printed p.18 (20 - offset 2)
-      fireEvent.click(goToBtn);
+      fireEvent.click(screen.getByTestId(`desk-card-menu-btn-${pdfCard.id}`));
+      fireEvent.click(screen.getByTestId(`desk-pdf-goto-btn-${pdfCard.id}`));
       fireEvent.change(screen.getByTestId(`desk-pdf-goto-input-${pdfCard.id}`), {
         target: { value: '999' },
       });

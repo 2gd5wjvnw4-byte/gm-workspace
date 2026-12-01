@@ -10,6 +10,16 @@ import {
 } from '../lib/pdf';
 import type { DeskCardRecord, PdfRibbonColor } from '../storage/types';
 import { useCampaignStore } from '../store/campaignStore';
+import {
+  DeskCardHeaderActions,
+  DeskCardMenuItem,
+  DeskCardMenuNote,
+} from './DeskCardShell';
+
+// PDF card widths at which top-row controls fit beside a readable title
+// (row space = card width − 151 px). Below them the controls go into ⋯.
+const PDF_CARD_NAV_MIN_WIDTH = 400; // ‹ p.1 / 24 › (~160 px) leaves ≥ 89 px title
+const PDF_CARD_RIBBONS_MIN_WIDTH = 480; // + Ribbons (n) (~101 px) leaves ≥ 68 px title
 import { DeskPdfCanvas, useSharedCampaignPdf } from './DeskPdfCanvas';
 
 export interface DeskPdfCardBodyProps {
@@ -32,6 +42,8 @@ export const DeskPdfCardBody: React.FC<DeskPdfCardBodyProps> = ({
 
   const moduleId = merged.meta?.module_id || activeCampaign?.moduleId || '';
   const pageOffset = merged.meta?.page_offset ?? 0;
+  const navInRow = card.width >= PDF_CARD_NAV_MIN_WIDTH;
+  const ribbonsInRow = card.width >= PDF_CARD_RIBBONS_MIN_WIDTH;
 
   const currentPrintedPage = card.pageNumber ?? 1;
   const currentPdfPage = printedToPdfPage(currentPrintedPage, pageOffset, numPages || undefined);
@@ -192,146 +204,144 @@ export const DeskPdfCardBody: React.FC<DeskPdfCardBodyProps> = ({
         position: 'relative',
       }}
     >
-      {/* Controls bar */}
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: '6px',
-          flexWrap: 'wrap',
-          flexShrink: 0,
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-          <button
-            type="button"
-            data-testid={`desk-pdf-prev-${card.id}`}
-            aria-label="Previous PDF page"
-            disabled={currentPdfPage <= 1}
-            onClick={() => goToPdfPage(currentPdfPage - 1)}
-            style={{
-              width: '44px',
-              height: '44px',
-              borderRadius: '8px',
-              border: '1px solid var(--line)',
-              background: 'var(--p3)',
-              color: currentPdfPage <= 1 ? 'var(--faint)' : 'var(--text)',
-              fontSize: '18px',
-              fontWeight: 700,
-              cursor: currentPdfPage <= 1 ? 'default' : 'pointer',
-            }}
-          >
-            ‹
-          </button>
-          <span
-            data-testid={`desk-pdf-page-readout-${card.id}`}
-            style={{
-              fontFamily: 'var(--mono)',
-              fontSize: '12px',
-              fontWeight: 700,
-              color: 'var(--text)',
-              padding: '0 6px',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            p.{displayPrintedPage}
-            {numPages > 0 ? ` / ${numPages}` : ''}
-          </span>
-          <button
-            type="button"
-            data-testid={`desk-pdf-next-${card.id}`}
-            aria-label="Next PDF page"
-            disabled={numPages > 0 && currentPdfPage >= numPages}
-            onClick={() => goToPdfPage(currentPdfPage + 1)}
-            style={{
-              width: '44px',
-              height: '44px',
-              borderRadius: '8px',
-              border: '1px solid var(--line)',
-              background: 'var(--p3)',
-              color: numPages > 0 && currentPdfPage >= numPages ? 'var(--faint)' : 'var(--text)',
-              fontSize: '18px',
-              fontWeight: 700,
-              cursor: numPages > 0 && currentPdfPage >= numPages ? 'default' : 'pointer',
-            }}
-          >
-            ›
-          </button>
-        </div>
+      {/* Controls live in the card's title row; what does not fit goes into ⋯ */}
+      <DeskCardHeaderActions>
+        {navInRow ? (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
+              <button
+                type="button"
+                data-testid={`desk-pdf-prev-${card.id}`}
+                aria-label="Previous PDF page"
+                disabled={currentPdfPage <= 1}
+                onClick={() => goToPdfPage(currentPdfPage - 1)}
+                style={{
+                  width: '44px',
+                  height: '44px',
+                  borderRadius: '8px',
+                  border: '1px solid var(--line)',
+                  background: 'var(--p3)',
+                  color: currentPdfPage <= 1 ? 'var(--faint)' : 'var(--text)',
+                  fontSize: '18px',
+                  fontWeight: 700,
+                  cursor: currentPdfPage <= 1 ? 'default' : 'pointer',
+                }}
+              >
+                ‹
+              </button>
+              <span
+                data-testid={`desk-pdf-page-readout-${card.id}`}
+                style={{
+                  fontFamily: 'var(--mono)',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  color: 'var(--text)',
+                  padding: '0 6px',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                p.{displayPrintedPage}
+                {numPages > 0 ? ` / ${numPages}` : ''}
+              </span>
+              <button
+                type="button"
+                data-testid={`desk-pdf-next-${card.id}`}
+                aria-label="Next PDF page"
+                disabled={numPages > 0 && currentPdfPage >= numPages}
+                onClick={() => goToPdfPage(currentPdfPage + 1)}
+                style={{
+                  width: '44px',
+                  height: '44px',
+                  borderRadius: '8px',
+                  border: '1px solid var(--line)',
+                  background: 'var(--p3)',
+                  color: numPages > 0 && currentPdfPage >= numPages ? 'var(--faint)' : 'var(--text)',
+                  fontSize: '18px',
+                  fontWeight: 700,
+                  cursor: numPages > 0 && currentPdfPage >= numPages ? 'default' : 'pointer',
+                }}
+              >
+                ›
+              </button>
+            </div>
+        ) : (
+          <>
+            <DeskCardMenuNote testId={`desk-pdf-page-readout-${card.id}`}>
+              p.{displayPrintedPage}
+              {numPages > 0 ? ` / ${numPages}` : ''}
+            </DeskCardMenuNote>
+            <DeskCardMenuItem
+              testId={`desk-pdf-prev-${card.id}`}
+              disabled={currentPdfPage <= 1}
+              onSelect={() => goToPdfPage(currentPdfPage - 1)}
+            >
+              Previous page
+            </DeskCardMenuItem>
+            <DeskCardMenuItem
+              testId={`desk-pdf-next-${card.id}`}
+              disabled={numPages > 0 && currentPdfPage >= numPages}
+              onSelect={() => goToPdfPage(currentPdfPage + 1)}
+            >
+              Next page
+            </DeskCardMenuItem>
+          </>
+        )}
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            data-testid={`desk-pdf-goto-btn-${card.id}`}
-            aria-expanded={goToOpen}
-            disabled={!doc}
-            onClick={() => {
-              setGoToDraft(String(displayPrintedPage));
-              setGoToOpen((v) => !v);
-              setRibbonsOpen(false);
-              setAddRibbonOpen(false);
-            }}
-            style={{
-              height: '44px',
-              padding: '0 10px',
-              borderRadius: '8px',
-              border: goToOpen ? '1px solid var(--accent)' : '1px solid var(--line)',
-              background: goToOpen ? 'var(--accentBg)' : 'var(--p2)',
-              color: !doc ? 'var(--faint)' : goToOpen ? 'var(--accent)' : 'var(--text)',
-              fontSize: '12px',
-              fontWeight: 700,
-              cursor: !doc ? 'default' : 'pointer',
-              opacity: !doc ? 0.5 : 1,
-            }}
-          >
-            Go to
-          </button>
-
-          <button
-            type="button"
-            data-testid={`desk-pdf-ribbons-btn-${card.id}`}
-            aria-expanded={ribbonsOpen}
-            onClick={() => {
+        {ribbonsInRow ? (
+            <button
+              type="button"
+              data-testid={`desk-pdf-ribbons-btn-${card.id}`}
+              aria-expanded={ribbonsOpen}
+              onClick={() => {
+                setRibbonsOpen((v) => !v);
+                setAddRibbonOpen(false);
+                setGoToOpen(false);
+              }}
+              style={{
+                height: '44px',
+                padding: '0 10px',
+                borderRadius: '8px',
+                border: ribbonsOpen ? '1px solid var(--gold)' : '1px solid var(--line)',
+                background: ribbonsOpen ? 'var(--goldBg)' : 'var(--p2)',
+                color: ribbonsOpen ? 'var(--gold)' : 'var(--text)',
+                fontSize: '12px',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              Ribbons ({sortedRibbons.length})
+            </button>
+        ) : (
+          <DeskCardMenuItem
+            testId={`desk-pdf-ribbons-btn-${card.id}`}
+            onSelect={() => {
               setRibbonsOpen((v) => !v);
               setAddRibbonOpen(false);
               setGoToOpen(false);
             }}
-            style={{
-              height: '44px',
-              padding: '0 10px',
-              borderRadius: '8px',
-              border: ribbonsOpen ? '1px solid var(--gold)' : '1px solid var(--line)',
-              background: ribbonsOpen ? 'var(--goldBg)' : 'var(--p2)',
-              color: ribbonsOpen ? 'var(--gold)' : 'var(--text)',
-              fontSize: '12px',
-              fontWeight: 700,
-              cursor: 'pointer',
-            }}
           >
-            Ribbons ({sortedRibbons.length})
-          </button>
+            {ribbonsOpen ? 'Hide ribbons' : 'Ribbons'} ({sortedRibbons.length})
+          </DeskCardMenuItem>
+        )}
 
-          <button
-            type="button"
-            data-testid={`desk-pdf-detach-${card.id}`}
-            onClick={() => onDetachPage(displayPrintedPage, card)}
-            style={{
-              height: '44px',
-              padding: '0 10px',
-              borderRadius: '8px',
-              border: '1px solid var(--tealLine)',
-              background: 'var(--tealBg)',
-              color: 'var(--teal)',
-              fontSize: '12px',
-              fontWeight: 700,
-              cursor: 'pointer',
-            }}
-          >
-            Detach page
-          </button>
-        </div>
-      </div>
+        <DeskCardMenuItem
+          testId={`desk-pdf-goto-btn-${card.id}`}
+          disabled={!doc}
+          onSelect={() => {
+            setGoToDraft(String(displayPrintedPage));
+            setGoToOpen(true);
+            setRibbonsOpen(false);
+            setAddRibbonOpen(false);
+          }}
+        >
+          Go to page…
+        </DeskCardMenuItem>
+        <DeskCardMenuItem
+          testId={`desk-pdf-detach-${card.id}`}
+          onSelect={() => onDetachPage(displayPrintedPage, card)}
+        >
+          Detach page {displayPrintedPage}
+        </DeskCardMenuItem>
+      </DeskCardHeaderActions>
 
       {/* Inline Go to page form */}
       {goToOpen && (

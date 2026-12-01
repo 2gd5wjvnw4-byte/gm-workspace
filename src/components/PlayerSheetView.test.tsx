@@ -274,8 +274,9 @@ describe('Player character sheets (Stage 8c)', () => {
     const trigger = screen.getByTestId('desk-sheet-picker-btn-card-picker-1');
     expect(trigger.getAttribute('aria-haspopup')).toBe('listbox');
     expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    // The picker is a 44×44 ▾ button; the sheet name shows in the card's title row
     expect(trigger.style.height).toBe('44px');
-    expect(trigger.textContent).toContain('Aria Voss');
+    expect(trigger.style.width).toBe('44px');
 
     // Open menu
     fireEvent.click(trigger);
@@ -358,8 +359,6 @@ describe('Player character sheets (Stage 8c)', () => {
     );
 
     const trigger = screen.getByTestId('desk-sheet-picker-btn-card-solo-1');
-    expect(trigger.textContent).toContain('???');
-    expect(trigger.textContent).toContain('Hidden Character');
     expect(trigger.textContent).not.toContain('Director Vale');
     expect(screen.getByTestId('desk-sheet-masked-card-solo-1')).toBeInTheDocument();
 
@@ -367,6 +366,7 @@ describe('Player character sheets (Stage 8c)', () => {
     const maskedRow = screen.getByTestId('desk-sheet-picker-masked-option-card-solo-1');
     expect(maskedRow).toBeDisabled();
     expect(maskedRow.textContent).toContain('???');
+    expect(maskedRow.textContent).toContain('Hidden Character');
     expect(screen.queryByTestId('desk-sheet-picker-option-card-solo-1-npc-hidden')).toBeNull();
 
     const pcOption = screen.getByTestId(`desk-sheet-picker-option-card-solo-1-${sheet.id}`);

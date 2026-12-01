@@ -11,6 +11,12 @@ import { playTactileClick } from '../lib/sound';
 import { getBlob } from '../storage';
 import type { PlayerSheetRecord, SheetOverlayKind } from '../storage/types';
 import { useCampaignStore } from '../store/campaignStore';
+import {
+  DeskCardHeaderActions,
+  DeskCardMenuItem,
+  DeskCardMenuNote,
+  useDeskCardWidth,
+} from './DeskCardShell';
 import { useBlobObjectUrl } from './MapLibrarySheet';
 import {
   SheetOverlayInspector,
@@ -28,13 +34,41 @@ export interface PlayerSheetViewProps {
   renderWidth?: number;
 }
 
+// Desk card top-row buttons (compact mode). 44px tall for touch.
+const deskRowBtn = (active = false, disabled = false): React.CSSProperties => ({
+  minWidth: '44px',
+  height: '44px',
+  padding: '0 8px',
+  borderRadius: '8px',
+  border: active ? '1px solid var(--accent)' : '1px solid var(--line)',
+  background: active ? 'var(--accentBg)' : 'var(--p3)',
+  color: disabled ? 'var(--faint)' : active ? 'var(--accent)' : 'var(--text)',
+  fontSize: '13px',
+  fontWeight: 700,
+  cursor: disabled ? 'default' : 'pointer',
+  flexShrink: 0,
+});
+
+// Desk Sheet card widths at which top-row controls fit beside a readable
+// title. Row space = card width − 151 px (padding, dot, ⋯, ×), minus 50 px
+// for the ▾ sheet picker from 440 px up (DeskSheetCardBody). Below these
+// widths the controls move into the card's ⋯ menu.
+const IMAGE_ROW_MIN_WIDTH = 360; // Pins + zoom % (~120 px): ≥ 89 px title (≥ 119 with ▾ at 440)
+const PDF_NAV_MIN_WIDTH = 360; // ‹ page › (~128 px): ≥ 81 px title (≥ 111 with ▾ at 440)
+const PDF_PINS_MIN_WIDTH = 480; // + Pins (~58 px) beside ▾ and ‹ page ›: ≥ 93 px title
+
 const PdfSheetRenderer: React.FC<{
   sheet: PlayerSheetRecord;
   testIdPrefix: string;
   isVisible: boolean;
   renderWidth: number;
   onChangePage: (page: number, pageCount?: number) => void;
-}> = ({ sheet, testIdPrefix, isVisible, renderWidth, onChangePage }) => {
+  /** Desk card width when inside a Desk card (compact layout), else null. */
+  deskWidth: number | null;
+}> = ({ sheet, testIdPrefix, isVisible, renderWidth, onChangePage, deskWidth }) => {
+  const compact = deskWidth != null;
+  const navInRow = deskWidth != null && deskWidth >= PDF_NAV_MIN_WIDTH;
+  const pinsInRow = deskWidth != null && deskWidth >= PDF_PINS_MIN_WIDTH;
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [doc, setDoc] = useState<PdfDocumentProxy | null>(null);
   const [numPages, setNumPages] = useState<number>(sheet.pageCount ?? 0);
@@ -142,6 +176,25 @@ const PdfSheetRenderer: React.FC<{
 
   const canPrev = currentPage > 1;
   const canNext = numPages > 0 && currentPage < numPages;
+  const togglePins = () => {
+    playTactileClick();
+    setEditPins((prev) => {
+      const next = !prev;
+      if (!next) {
+        setPlacementTool(null);
+        setSelectedOverlayId(null);
+      }
+      return next;
+    });
+  };
+  const goPrev = () => {
+    playTactileClick();
+    onChangePage(Math.max(1, currentPage - 1));
+  };
+  const goNext = () => {
+    playTactileClick();
+    onChangePage(numPages > 0 ? Math.min(numPages, currentPage + 1) : currentPage + 1);
+  };
   const selectedOverlay =
     (sheet.overlays ?? []).find(
       (o) => o.id === selectedOverlayId && (o.page ?? 1) === currentPage
@@ -158,6 +211,68 @@ const PdfSheetRenderer: React.FC<{
         gap: '8px',
       }}
     >
+      {compact ? (
+        <DeskCardHeaderActions>
+          {navInRow ? (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '2px', flexShrink: 0 }}>
+              <button
+                type="button"
+                data-testid={`${testIdPrefix}-pdf-prev`}
+                aria-label="Previous sheet page"
+                disabled={!canPrev}
+                onClick={goPrev}
+                style={deskRowBtn(false, !canPrev)}
+              >
+                ‹
+              </button>
+              <span
+                data-testid={`${testIdPrefix}-pdf-page-readout`}
+                style={{ fontFamily: 'var(--mono)', fontSize: '12px', color: 'var(--muted)', whiteSpace: 'nowrap' }}
+              >
+                {numPages > 0 ? `${currentPage}/${numPages}` : `p.${currentPage}`}
+              </span>
+              <button
+                type="button"
+                data-testid={`${testIdPrefix}-pdf-next`}
+                aria-label="Next sheet page"
+                disabled={!canNext}
+                onClick={goNext}
+                style={deskRowBtn(false, !canNext)}
+              >
+                ›
+              </button>
+            </div>
+          ) : (
+            <>
+              <DeskCardMenuNote testId={`${testIdPrefix}-pdf-page-readout`}>
+                {numPages > 0 ? `Page ${currentPage} / ${numPages}` : `Page ${currentPage}`}
+              </DeskCardMenuNote>
+              <DeskCardMenuItem testId={`${testIdPrefix}-pdf-prev`} disabled={!canPrev} onSelect={goPrev}>
+                Previous page
+              </DeskCardMenuItem>
+              <DeskCardMenuItem testId={`${testIdPrefix}-pdf-next`} disabled={!canNext} onSelect={goNext}>
+                Next page
+              </DeskCardMenuItem>
+            </>
+          )}
+          {pinsInRow ? (
+            <button
+              type="button"
+              data-testid={`${testIdPrefix}-overlay-edit-toggle`}
+              aria-pressed={editPins}
+              aria-label={editPins ? 'Lock pins' : 'Edit pins'}
+              onClick={togglePins}
+              style={deskRowBtn(editPins)}
+            >
+              {editPins ? 'Lock' : 'Pins'}
+            </button>
+          ) : (
+            <DeskCardMenuItem testId={`${testIdPrefix}-overlay-edit-toggle`} onSelect={togglePins}>
+              {editPins ? 'Lock pins' : 'Edit pins'}
+            </DeskCardMenuItem>
+          )}
+        </DeskCardHeaderActions>
+      ) : (
       <div
         style={{
           display: 'flex',
@@ -231,17 +346,7 @@ const PdfSheetRenderer: React.FC<{
           type="button"
           data-testid={`${testIdPrefix}-overlay-edit-toggle`}
           aria-pressed={editPins}
-          onClick={() => {
-            playTactileClick();
-            setEditPins((prev) => {
-              const next = !prev;
-              if (!next) {
-                setPlacementTool(null);
-                setSelectedOverlayId(null);
-              }
-              return next;
-            });
-          }}
+          onClick={togglePins}
           style={{
             height: '44px',
             padding: '0 12px',
@@ -257,6 +362,7 @@ const PdfSheetRenderer: React.FC<{
           {editPins ? 'Lock pins' : 'Edit pins'}
         </button>
       </div>
+      )}
 
       {editPins && (
         <SheetOverlayToolbar
@@ -370,9 +476,32 @@ const PdfSheetRenderer: React.FC<{
 const ImageSheetRenderer: React.FC<{
   sheet: PlayerSheetRecord;
   testIdPrefix: string;
-}> = ({ sheet, testIdPrefix }) => {
+  /** Desk card width when inside a Desk card (compact layout), else null. */
+  deskWidth: number | null;
+}> = ({ sheet, testIdPrefix, deskWidth }) => {
+  const compact = deskWidth != null;
+  const controlsInRow = deskWidth != null && deskWidth >= IMAGE_ROW_MIN_WIDTH;
   const url = useBlobObjectUrl(sheet.blobKey);
   const [zoomPct, setZoomPct] = useState(100);
+  const [zoomOpen, setZoomOpen] = useState(false);
+  const zoomAreaRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!zoomOpen) return;
+    const onDown = (e: PointerEvent) => {
+      if (zoomAreaRef.current?.contains(e.target as Node)) return;
+      setZoomOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setZoomOpen(false);
+    };
+    document.addEventListener('pointerdown', onDown, true);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onDown, true);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [zoomOpen]);
   const [editPins, setEditPins] = useState(false);
   const [placementTool, setPlacementTool] = useState<SheetOverlayKind | null>(null);
   const [selectedOverlayId, setSelectedOverlayId] = useState<string | null>(null);
@@ -385,6 +514,17 @@ const ImageSheetRenderer: React.FC<{
 
   const selectedOverlay =
     (sheet.overlays ?? []).find((o) => o.id === selectedOverlayId) ?? null;
+  const togglePins = () => {
+    playTactileClick();
+    setEditPins((prev) => {
+      const next = !prev;
+      if (!next) {
+        setPlacementTool(null);
+        setSelectedOverlayId(null);
+      }
+      return next;
+    });
+  };
 
   return (
     <div
@@ -397,6 +537,91 @@ const ImageSheetRenderer: React.FC<{
         gap: '8px',
       }}
     >
+      {compact && !controlsInRow ? (
+        <DeskCardHeaderActions>
+          <DeskCardMenuItem testId={`${testIdPrefix}-overlay-edit-toggle`} onSelect={togglePins}>
+            {editPins ? 'Lock pins' : 'Edit pins'}
+          </DeskCardMenuItem>
+          <DeskCardMenuItem onSelect={() => setZoomPct((z) => Math.min(250, z + 25))}>
+            Zoom in ({zoomPct}%)
+          </DeskCardMenuItem>
+          <DeskCardMenuItem onSelect={() => setZoomPct((z) => Math.max(50, z - 25))}>
+            Zoom out
+          </DeskCardMenuItem>
+          <DeskCardMenuItem onSelect={() => setZoomPct(100)}>Reset zoom</DeskCardMenuItem>
+        </DeskCardHeaderActions>
+      ) : compact ? (
+        <DeskCardHeaderActions>
+          <button
+            type="button"
+            data-testid={`${testIdPrefix}-overlay-edit-toggle`}
+            aria-pressed={editPins}
+            aria-label={editPins ? 'Lock pins' : 'Edit pins'}
+            onClick={togglePins}
+            style={deskRowBtn(editPins)}
+          >
+            {editPins ? 'Lock' : 'Pins'}
+          </button>
+          <div ref={zoomAreaRef} style={{ position: 'relative', flexShrink: 0 }}>
+            <button
+              type="button"
+              data-testid={`${testIdPrefix}-zoom-btn`}
+              aria-label="Image sheet zoom"
+              aria-expanded={zoomOpen}
+              onClick={() => {
+                playTactileClick();
+                setZoomOpen((v) => !v);
+              }}
+              style={{ ...deskRowBtn(zoomOpen), fontFamily: 'var(--mono)', fontSize: '12px', fontWeight: 600 }}
+            >
+              {zoomPct}%
+            </button>
+            {zoomOpen && (
+              <div
+                data-testid={`${testIdPrefix}-zoom-menu`}
+                style={{
+                  position: 'absolute',
+                  top: 'calc(100% + 4px)',
+                  right: 0,
+                  display: 'flex',
+                  gap: '4px',
+                  padding: '4px',
+                  borderRadius: '10px',
+                  background: 'var(--panel)',
+                  border: '1px solid var(--line2)',
+                  boxShadow: '0 10px 28px rgba(0, 0, 0, 0.35)',
+                  zIndex: 10,
+                }}
+              >
+                <button
+                  type="button"
+                  aria-label="Zoom out image sheet"
+                  onClick={() => setZoomPct((z) => Math.max(50, z - 25))}
+                  style={deskRowBtn()}
+                >
+                  −
+                </button>
+                <button
+                  type="button"
+                  aria-label="Reset image sheet zoom"
+                  onClick={() => setZoomPct(100)}
+                  style={{ ...deskRowBtn(), fontFamily: 'var(--mono)', fontSize: '12px' }}
+                >
+                  100%
+                </button>
+                <button
+                  type="button"
+                  aria-label="Zoom in image sheet"
+                  onClick={() => setZoomPct((z) => Math.min(250, z + 25))}
+                  style={deskRowBtn()}
+                >
+                  +
+                </button>
+              </div>
+            )}
+          </div>
+        </DeskCardHeaderActions>
+      ) : (
       <div
         style={{
           display: 'flex',
@@ -426,17 +651,7 @@ const ImageSheetRenderer: React.FC<{
             type="button"
             data-testid={`${testIdPrefix}-overlay-edit-toggle`}
             aria-pressed={editPins}
-            onClick={() => {
-              playTactileClick();
-              setEditPins((prev) => {
-                const next = !prev;
-                if (!next) {
-                  setPlacementTool(null);
-                  setSelectedOverlayId(null);
-                }
-                return next;
-              });
-            }}
+            onClick={togglePins}
             style={{
               height: '44px',
               padding: '0 12px',
@@ -509,6 +724,7 @@ const ImageSheetRenderer: React.FC<{
           </button>
         </div>
       </div>
+      )}
 
       {editPins && (
         <SheetOverlayToolbar
@@ -616,6 +832,10 @@ export const PlayerSheetView: React.FC<PlayerSheetViewProps> = ({
   } = useCampaignStore();
 
   const sheet = (live?.playerSheets ?? []).find((s) => s.id === sheetId) ?? null;
+  // Inside a Desk card the name, kind, Edit and Delete move to the card's
+  // title row and ⋯ menu, so the sheet keeps one control row.
+  const deskWidth = useDeskCardWidth();
+  const compact = deskWidth != null;
 
   const [editing, setEditing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -702,7 +922,31 @@ export const PlayerSheetView: React.FC<PlayerSheetViewProps> = ({
         overflowX: 'hidden',
       }}
     >
+      {compact && (
+        <>
+          {sheet.kind === 'image' && (
+            <DeskCardMenuNote testId={`${testIdPrefix}-file-name`}>
+              {sheet.fileName || 'Image sheet'}
+            </DeskCardMenuNote>
+          )}
+          {sheet.kind === 'prebuilt' && !editing && (
+            <DeskCardMenuItem onSelect={startEdit} testId={`${testIdPrefix}-edit-btn`}>
+              Edit sheet
+            </DeskCardMenuItem>
+          )}
+          {sheet.kind === 'prebuilt' && sheet.role && (
+            <div
+              data-testid={`${testIdPrefix}-role`}
+              style={{ fontSize: '13px', color: 'var(--muted)', flexShrink: 0 }}
+            >
+              {sheet.role}
+            </div>
+          )}
+        </>
+      )}
+
       {/* Header */}
+      {!compact && (
       <div
         style={{
           display: 'flex',
@@ -822,6 +1066,7 @@ export const PlayerSheetView: React.FC<PlayerSheetViewProps> = ({
           )}
         </div>
       </div>
+      )}
 
       {/* In-app delete confirmation */}
       {confirmDelete && (
@@ -888,7 +1133,7 @@ export const PlayerSheetView: React.FC<PlayerSheetViewProps> = ({
 
       {/* Body by kind */}
       {sheet.kind === 'image' && (
-        <ImageSheetRenderer sheet={sheet} testIdPrefix={testIdPrefix} />
+        <ImageSheetRenderer sheet={sheet} testIdPrefix={testIdPrefix} deskWidth={deskWidth} />
       )}
 
       {sheet.kind === 'pdf' && (
@@ -897,6 +1142,7 @@ export const PlayerSheetView: React.FC<PlayerSheetViewProps> = ({
           testIdPrefix={testIdPrefix}
           isVisible={isVisible}
           renderWidth={renderWidth}
+          deskWidth={deskWidth}
           onChangePage={(page, pageCount) =>
             updatePlayerSheet(sheet.id, {
               currentPage: page,
@@ -1243,6 +1489,19 @@ export const PlayerSheetView: React.FC<PlayerSheetViewProps> = ({
             </>
           )}
         </div>
+      )}
+      {compact && (
+        // Last child, so its ⋯ row mounts after the body's rows: Delete stays last.
+        <DeskCardMenuItem
+          danger
+          onSelect={() => {
+            playTactileClick();
+            setConfirmDelete(true);
+          }}
+          testId={`${testIdPrefix}-delete-btn`}
+        >
+          Delete sheet
+        </DeskCardMenuItem>
       )}
     </div>
   );
