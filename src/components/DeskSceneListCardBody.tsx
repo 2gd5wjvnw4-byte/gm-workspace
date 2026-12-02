@@ -75,7 +75,7 @@ export const DeskSceneListCardBody: React.FC<DeskSceneListCardBodyProps> = ({
   return (
     <div
       data-testid={`desk-scene-list-body-${card.id}`}
-      style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}
+      style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}
     >
       {actOrder.map((actId) => {
         const act = actMap.get(actId);
@@ -122,7 +122,7 @@ export const DeskSceneListCardBody: React.FC<DeskSceneListCardBodyProps> = ({
             {groups.map((grp) => (
               <div
                 key={`${actId}:${grp.name}`}
-                style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}
+                style={{ display: 'flex', flexDirection: 'column' }}
               >
                 <div
                   style={{
@@ -131,7 +131,7 @@ export const DeskSceneListCardBody: React.FC<DeskSceneListCardBodyProps> = ({
                     letterSpacing: '0.08em',
                     textTransform: 'uppercase',
                     color: 'var(--faint)',
-                    paddingLeft: '2px',
+                    padding: '2px 2px 4px',
                   }}
                 >
                   {grp.name}
@@ -164,15 +164,20 @@ export const DeskSceneListCardBody: React.FC<DeskSceneListCardBodyProps> = ({
                       key={scene.id}
                       type="button"
                       data-testid={`desk-scene-list-item-${card.id}-${scene.id}`}
+                      aria-current={isCurrent ? 'true' : undefined}
                       onClick={() => handleOpenScene(scene.id)}
                       style={{
+                        // Look A (Hairline): flat rows split by thin lines, no
+                        // box per row; the current scene gets a soft tint and a bar.
                         minHeight: '44px',
-                        padding: '6px 10px',
-                        borderRadius: '8px',
-                        border: isCurrent
-                          ? '1px solid var(--accent)'
-                          : '1px solid var(--line)',
-                        background: isCurrent ? 'var(--accentBg)' : 'var(--p2)',
+                        padding: '6px 8px',
+                        border: 'none',
+                        borderTop: '1px solid var(--line)',
+                        borderLeft: isCurrent
+                          ? '3px solid var(--accent)'
+                          : '3px solid transparent',
+                        borderRadius: 0,
+                        background: isCurrent ? 'var(--accentBg)' : 'transparent',
                         color: 'var(--text)',
                         display: 'flex',
                         alignItems: 'center',

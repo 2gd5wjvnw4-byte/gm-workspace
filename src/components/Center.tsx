@@ -1,4 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import {
+  DeskLedgerRow,
+  LEDGER_VISUALLY_HIDDEN,
+  useDeskCardTitleCut,
+  useDeskCardWidth,
+} from './DeskCardShell';
 import { ExitsBar } from './ExitsBar';
 import { MapArea } from './MapArea';
 import type { DispositionState, MapDisplayMode, TableNote } from '../storage/types';
@@ -60,6 +66,10 @@ interface InlineEntityCardModel {
 
 const ANCHOR_PREFIX_RE = /^(Trigger|Check|Loot|Secret):\s*(.+)$/i;
 
+// A Desk Scene card this wide or wider shows ledger labels in a left column;
+// narrower cards stack each label above its section so the text keeps room.
+const LEDGER_WIDE_MIN_WIDTH = 400;
+
 export const Center: React.FC<CenterProps> = ({
   mapMode,
   sceneId,
@@ -83,6 +93,16 @@ export const Center: React.FC<CenterProps> = ({
   } = useCampaignStore();
 
   const [readOpen, setReadOpen] = useState(true);
+  // On a Desk Scene card the scene reads as a ledger (look B): each section's
+  // label sits in a narrow left column, with no boxes inside the card. The
+  // main scene screen keeps its own layout: every ledger change is behind this flag.
+  const ledger = embeddedInDesk;
+  const deskCardWidth = useDeskCardWidth();
+  const ledgerWide = deskCardWidth == null || deskCardWidth >= LEDGER_WIDE_MIN_WIDTH;
+  // The card's title row shows the scene name. When that row is narrow or cuts
+  // the name short, the body shows the full name too, so it is never lost.
+  const titleCutInRow = useDeskCardTitleCut();
+  const showTitleInBody = !ledgerWide || titleCutInRow;
   const [sceneViewMode, setSceneViewMode] = useState<SceneViewMode>('run');
   const [expandedItems, setExpandedItems] = useState<Record<string, boolean>>({});
   const [expandedEntities, setExpandedEntities] = useState<Record<string, boolean>>({});
@@ -582,7 +602,7 @@ export const Center: React.FC<CenterProps> = ({
         display: 'flex',
         flexDirection: 'column',
         position: 'relative',
-        background: 'var(--bg)',
+        background: ledger ? 'transparent' : 'var(--bg)',
       }}
     >
       {renderKeywordPopover()}
@@ -659,10 +679,10 @@ export const Center: React.FC<CenterProps> = ({
             flex: 1,
             minHeight: 0,
             overflowY: 'auto',
-            padding: '20px 24px 24px',
+            padding: ledger ? '0 0 8px' : '20px 24px 24px',
             display: 'flex',
             flexDirection: 'column',
-            gap: '16px',
+            gap: ledger ? '0' : '16px',
             boxSizing: 'border-box',
           }}
         >
@@ -747,7 +767,16 @@ export const Center: React.FC<CenterProps> = ({
           ) : (
             <>
               {/* Scene header + Run Mode / Full Text toggle */}
-              <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px', flexWrap: 'wrap' }}>
+              <div
+                data-testid={ledger ? 'ledger-scene-header' : undefined}
+                style={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: ledger ? '8px' : '12px',
+                  flexWrap: 'wrap',
+                  ...(ledger ? { padding: '2px 0 10px' } : {}),
+                }}
+              >
                 <div style={{ flex: 1, minWidth: '220px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                     <span
@@ -811,14 +840,29 @@ export const Center: React.FC<CenterProps> = ({
                   </div>
                   <h1
                     data-testid="scene-title"
-                    style={{
-                      margin: 0,
-                      fontFamily: 'var(--head)',
-                      fontSize: '30px',
-                      fontWeight: 700,
-                      letterSpacing: '-0.005em',
-                      color: 'var(--text)',
-                    }}
+                    style={
+                      // Desk cards show the name in the title row only, unless the
+                      // card is narrow or the row cuts it short: then also here, smaller.
+                      ledger && !showTitleInBody
+                        ? LEDGER_VISUALLY_HIDDEN
+                        : ledger
+                          ? {
+                              margin: 0,
+                              fontFamily: 'var(--head)',
+                              fontSize: '18px',
+                              fontWeight: 700,
+                              lineHeight: 1.25,
+                              color: 'var(--text)',
+                            }
+                          : {
+                            margin: 0,
+                            fontFamily: 'var(--head)',
+                            fontSize: '30px',
+                            fontWeight: 700,
+                            letterSpacing: '-0.005em',
+                            color: 'var(--text)',
+                          }
+                    }
                   >
                     {currentScene.title}
                   </h1>
@@ -1000,41 +1044,60 @@ export const Center: React.FC<CenterProps> = ({
               {/* Bird's-Eye Room Card: Summary + Read-aloud + Tier 1 Sensory */}
               <div
                 data-testid="scene-birdseye-card"
-                style={{
-                  background: 'var(--panel)',
-                  border: '1px solid var(--line)',
-                  borderRadius: '14px',
-                  padding: '14px 16px',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '14px',
-                }}
+                style={
+                  ledger
+                    ? { display: 'flex', flexDirection: 'column' }
+                    : {
+                        background: 'var(--panel)',
+                        border: '1px solid var(--line)',
+                        borderRadius: '14px',
+                        padding: '14px 16px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '14px',
+                      }
+                }
               >
                 {currentScene.summary && (
+                  <DeskLedgerRow on={ledger} wide={ledgerWide} label="At a glance" testId="ledger-row-summary">
                   <div
                     data-testid="scene-birdseye-summary"
                     style={{
                       fontSize: '14px',
-                      color: 'var(--muted)',
                       lineHeight: 1.45,
-                      borderBottom: '1px solid var(--line)',
-                      paddingBottom: '10px',
+                      ...(ledger
+                        ? { color: 'var(--text)' }
+                        : {
+                            color: 'var(--muted)',
+                            borderBottom: '1px solid var(--line)',
+                            paddingBottom: '10px',
+                          }),
                     }}
                   >
-                    <strong style={{ color: 'var(--text)' }}>At a Glance:</strong>{' '}
+                    {!ledger && (
+                      <>
+                        <strong style={{ color: 'var(--text)' }}>At a Glance:</strong>{' '}
+                      </>
+                    )}
                     {renderTextWithKeywords(currentScene.summary)}
                   </div>
+                  </DeskLedgerRow>
                 )}
 
                 {/* Read-aloud card */}
                 {currentScene.read_aloud !== null && (
+                  <DeskLedgerRow on={ledger} wide={ledgerWide} label="Read-aloud" testId="ledger-row-read-aloud">
                   <div
                     data-testid="read-aloud-card"
-                    style={{
-                      background: 'var(--p2)',
-                      border: '1px solid var(--line)',
-                      borderRadius: '12px',
-                    }}
+                    style={
+                      ledger
+                        ? undefined
+                        : {
+                            background: 'var(--p2)',
+                            border: '1px solid var(--line)',
+                            borderRadius: '12px',
+                          }
+                    }
                   >
                     {typeof currentScene.read_aloud === 'string' ? (
                       <>
@@ -1050,18 +1113,22 @@ export const Center: React.FC<CenterProps> = ({
                             width: '100%',
                             boxSizing: 'border-box',
                             alignItems: 'center',
-                            padding: '10px 14px',
+                            padding: ledger ? '0' : '10px 14px',
                             minHeight: '44px',
                           }}
                         >
                           <span
-                            style={{
-                              fontFamily: 'var(--mono)',
-                              fontSize: '11px',
-                              letterSpacing: '.1em',
-                              color: 'var(--muted)',
-                              flex: 1,
-                            }}
+                            style={
+                              ledger
+                                ? { ...LEDGER_VISUALLY_HIDDEN }
+                                : {
+                                    fontFamily: 'var(--mono)',
+                                    fontSize: '11px',
+                                    letterSpacing: '.1em',
+                                    color: 'var(--muted)',
+                                    flex: 1,
+                                  }
+                            }
                           >
                             READ-ALOUD
                           </span>
@@ -1074,7 +1141,7 @@ export const Center: React.FC<CenterProps> = ({
                             data-testid="read-aloud-text"
                             style={{
                               margin: 0,
-                              padding: '0 14px 12px',
+                              padding: ledger ? '0' : '0 14px 12px',
                               fontSize: '16px',
                               lineHeight: 1.55,
                               fontStyle: 'italic',
@@ -1088,19 +1155,23 @@ export const Center: React.FC<CenterProps> = ({
                     ) : (
                       <div
                         style={{
-                          padding: '10px 14px',
+                          padding: ledger ? '0' : '10px 14px',
                           display: 'flex',
                           flexDirection: 'column',
                           gap: '6px',
                         }}
                       >
                         <span
-                          style={{
-                            fontFamily: 'var(--mono)',
-                            fontSize: '11px',
-                            letterSpacing: '.1em',
-                            color: 'var(--muted)',
-                          }}
+                          style={
+                            ledger
+                              ? LEDGER_VISUALLY_HIDDEN
+                              : {
+                                  fontFamily: 'var(--mono)',
+                                  fontSize: '11px',
+                                  letterSpacing: '.1em',
+                                  color: 'var(--muted)',
+                                }
+                          }
                         >
                           READ-ALOUD
                         </span>
@@ -1155,21 +1226,27 @@ export const Center: React.FC<CenterProps> = ({
                       </div>
                     )}
                   </div>
+                  </DeskLedgerRow>
                 )}
 
                 {/* Tier 1 */}
+                <DeskLedgerRow on={ledger} wide={ledgerWide} label={`Tier 1 ${labels.tier1}`} testId="ledger-row-tier1">
                 <section style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                   <h2
                     data-testid="tier1-heading"
-                    style={{
-                      margin: 0,
-                      fontFamily: 'var(--mono)',
-                      fontSize: '12px',
-                      letterSpacing: '.1em',
-                      color: 'var(--muted)',
-                      fontWeight: 600,
-                      textTransform: 'uppercase',
-                    }}
+                    style={
+                      ledger
+                        ? LEDGER_VISUALLY_HIDDEN
+                        : {
+                            margin: 0,
+                            fontFamily: 'var(--mono)',
+                            fontSize: '12px',
+                            letterSpacing: '.1em',
+                            color: 'var(--muted)',
+                            fontWeight: 600,
+                            textTransform: 'uppercase',
+                          }
+                    }
                   >
                     TIER 1 · {labels.tier1}
                   </h2>
@@ -1194,20 +1271,26 @@ export const Center: React.FC<CenterProps> = ({
                     </ul>
                   )}
                 </section>
+                </DeskLedgerRow>
               </div>
 
               {/* Inline NPC Stat Strips (moved from LeftPanel bottom split into Center Stage) */}
+              <DeskLedgerRow on={ledger} wide={ledgerWide} label="NPCs & threats" testId="ledger-row-npcs">
               <section
                 data-testid="in-this-scene-dock"
-                style={{
-                  background: 'var(--panel)',
-                  border: '1px solid var(--line)',
-                  borderRadius: '14px',
-                  padding: '12px 14px',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '10px',
-                }}
+                style={
+                  ledger
+                    ? { display: 'flex', flexDirection: 'column', gap: '8px' }
+                    : {
+                        background: 'var(--panel)',
+                        border: '1px solid var(--line)',
+                        borderRadius: '14px',
+                        padding: '12px 14px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '10px',
+                      }
+                }
               >
                 <div
                   style={{
@@ -1218,14 +1301,18 @@ export const Center: React.FC<CenterProps> = ({
                   }}
                 >
                   <span
-                    style={{
-                      fontFamily: 'var(--mono)',
-                      fontSize: '12px',
-                      letterSpacing: '.1em',
-                      color: 'var(--muted)',
-                      fontWeight: 600,
-                      textTransform: 'uppercase',
-                    }}
+                    style={
+                      ledger
+                        ? LEDGER_VISUALLY_HIDDEN
+                        : {
+                            fontFamily: 'var(--mono)',
+                            fontSize: '12px',
+                            letterSpacing: '.1em',
+                            color: 'var(--muted)',
+                            fontWeight: 600,
+                            textTransform: 'uppercase',
+                          }
+                    }
                   >
                     IN THIS SCENE · NPCS & THREATS
                   </span>
@@ -1672,20 +1759,26 @@ export const Center: React.FC<CenterProps> = ({
                   )}
                 </div>
               </section>
+              </DeskLedgerRow>
 
               {/* Tier 2 */}
+              <DeskLedgerRow on={ledger} wide={ledgerWide} label={`Tier 2 ${labels.tier2}`} testId="ledger-row-tier2">
               <section style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                 <h2
                   data-testid="tier2-heading"
-                  style={{
-                    margin: 0,
-                    fontFamily: 'var(--mono)',
-                    fontSize: '12px',
-                    letterSpacing: '.1em',
-                    color: 'var(--muted)',
-                    fontWeight: 600,
-                    textTransform: 'uppercase',
-                  }}
+                  style={
+                    ledger
+                      ? LEDGER_VISUALLY_HIDDEN
+                      : {
+                          margin: 0,
+                          fontFamily: 'var(--mono)',
+                          fontSize: '12px',
+                          letterSpacing: '.1em',
+                          color: 'var(--muted)',
+                          fontWeight: 600,
+                          textTransform: 'uppercase',
+                        }
+                  }
                 >
                   TIER 2 · {labels.tier2}
                 </h2>
@@ -1828,20 +1921,26 @@ export const Center: React.FC<CenterProps> = ({
                   })
                 )}
               </section>
+              </DeskLedgerRow>
 
               {/* Tier 3 */}
+              <DeskLedgerRow on={ledger} wide={ledgerWide} label={`Tier 3 ${labels.tier3}`} testId="ledger-row-tier3">
               <section style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                 <h2
                   data-testid="tier3-heading"
-                  style={{
-                    margin: 0,
-                    fontFamily: 'var(--mono)',
-                    fontSize: '12px',
-                    letterSpacing: '.1em',
-                    color: 'var(--muted)',
-                    fontWeight: 600,
-                    textTransform: 'uppercase',
-                  }}
+                  style={
+                    ledger
+                      ? LEDGER_VISUALLY_HIDDEN
+                      : {
+                          margin: 0,
+                          fontFamily: 'var(--mono)',
+                          fontSize: '12px',
+                          letterSpacing: '.1em',
+                          color: 'var(--muted)',
+                          fontWeight: 600,
+                          textTransform: 'uppercase',
+                        }
+                  }
                 >
                   TIER 3 · {labels.tier3}
                 </h2>
@@ -1984,23 +2083,29 @@ export const Center: React.FC<CenterProps> = ({
                   })
                 )}
               </section>
+              </DeskLedgerRow>
 
               {/* Escalation */}
               {currentScene.escalation.length > 0 && (
+                <DeskLedgerRow on={ledger} wide={ledgerWide} label="Escalation" testId="ledger-row-escalation">
                 <section
                   data-testid="scene-escalation-section"
                   style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}
                 >
                   <h2
-                    style={{
-                      margin: 0,
-                      fontFamily: 'var(--mono)',
-                      fontSize: '12px',
-                      letterSpacing: '.1em',
-                      color: 'var(--muted)',
-                      fontWeight: 600,
-                      textTransform: 'uppercase',
-                    }}
+                    style={
+                      ledger
+                        ? LEDGER_VISUALLY_HIDDEN
+                        : {
+                            margin: 0,
+                            fontFamily: 'var(--mono)',
+                            fontSize: '12px',
+                            letterSpacing: '.1em',
+                            color: 'var(--muted)',
+                            fontWeight: 600,
+                            textTransform: 'uppercase',
+                          }
+                    }
                   >
                     ESCALATION
                   </h2>
@@ -2034,34 +2139,45 @@ export const Center: React.FC<CenterProps> = ({
                     </div>
                   ))}
                 </section>
+                </DeskLedgerRow>
               )}
 
               {/* GM tip */}
               {currentScene.gm_tips && (
+                <DeskLedgerRow on={ledger} wide={ledgerWide} label="GM tip" testId="ledger-row-gm-tip">
                 <div
                   data-testid="scene-gm-tip"
-                  style={{
-                    background: 'var(--panel)',
-                    border: '1px dashed var(--line2)',
-                    borderRadius: '12px',
-                    padding: '10px 14px',
-                    fontSize: '13px',
-                    color: 'var(--muted)',
-                  }}
+                  style={
+                    ledger
+                      ? { fontSize: '13px', color: 'var(--muted)' }
+                      : {
+                          background: 'var(--panel)',
+                          border: '1px dashed var(--line2)',
+                          borderRadius: '12px',
+                          padding: '10px 14px',
+                          fontSize: '13px',
+                          color: 'var(--muted)',
+                        }
+                  }
                 >
                   <span
-                    style={{
-                      fontFamily: 'var(--mono)',
-                      fontSize: '11px',
-                      letterSpacing: '.1em',
-                      fontWeight: 600,
-                      marginRight: '8px',
-                    }}
+                    style={
+                      ledger
+                        ? LEDGER_VISUALLY_HIDDEN
+                        : {
+                            fontFamily: 'var(--mono)',
+                            fontSize: '11px',
+                            letterSpacing: '.1em',
+                            fontWeight: 600,
+                            marginRight: '8px',
+                          }
+                    }
                   >
                     GM TIP:
                   </span>
                   {renderTextWithKeywords(currentScene.gm_tips)}
                 </div>
+                </DeskLedgerRow>
               )}
             </>
           )}

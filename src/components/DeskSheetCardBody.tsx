@@ -1,6 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { placeCardPopover, type CardPopoverPlacement } from '../lib/cardPopoverPlacement';
+import React, { useState } from 'react';
 import { getEffectiveScenes } from '../lib/improvised';
 import { playerSheetKindLabel } from '../lib/playerSheets';
 import { getSoloVisibleEntityIds } from '../lib/solo';
@@ -12,7 +10,9 @@ import { PlayerSheetView } from './PlayerSheetView';
 import {
   DeskCardHeaderActions,
   DeskCardMenuItem,
-  useDeskCardPopover,
+  DeskCardPickerButton,
+  deskPopoverListStyle,
+  useDeskCardPopoverList,
   useDeskCardTitle,
   useDeskCardWidth,
 } from './DeskCardShell';
@@ -106,65 +106,18 @@ export const DeskSheetCardBody: React.FC<DeskSheetCardBodyProps> = ({
   );
 
   const [pickerOpen, setPickerOpen] = useState(false);
-  const pickerTriggerRef = useRef<HTMLDivElement | null>(null);
-  const pickerListRef = useRef<HTMLDivElement | null>(null);
   // Narrow cards keep the ▾ out of the title row (it goes into ⋯) so the name
   // stays readable. Outside a Desk card (null width) it stays in place.
   const deskWidth = useDeskCardWidth();
   const pickerInRow = deskWidth == null || deskWidth >= SHEET_PICKER_ROW_MIN_WIDTH;
 
-  // On the Desk the list opens in the card's pop-up layer, from the title row:
-  // downward, or upward when the card sits low; sized to the room it has.
-  const popover = useDeskCardPopover();
-  const popoverEl = popover?.el ?? null;
-  const popoverScale = popover?.scale ?? 1;
-  const [placement, setPlacement] = useState<CardPopoverPlacement | null>(null);
-  useLayoutEffect(() => {
-    if (!pickerOpen || !popoverEl) {
-      setPlacement(null);
-      return;
-    }
-    const header = popoverEl.parentElement?.querySelector(
-      `[data-testid="desk-card-header-${card.id}"]`
-    );
-    if (!header) return;
-    const canvas = popoverEl.closest('[data-testid="desk-canvas"]');
-    const bounds = canvas
-      ? canvas.getBoundingClientRect()
-      : { top: 0, bottom: window.innerHeight, left: 0, right: window.innerWidth };
-    setPlacement(
-      placeCardPopover({
-        anchor: header.getBoundingClientRect(),
-        layer: popoverEl.getBoundingClientRect(),
-        bounds,
-        scale: popoverScale,
-        cardWidth: card.width,
-      })
-    );
-  }, [pickerOpen, popoverEl, popoverScale, card.id, card.width]);
-  const wrapList = (list: React.ReactElement) =>
-    popoverEl ? createPortal(list, popoverEl) : list;
-
-  useEffect(() => {
-    if (!pickerOpen) return;
-    const onPointerDown = (e: PointerEvent) => {
-      const target = e.target as Node;
-      if (pickerTriggerRef.current?.contains(target)) return;
-      if (pickerListRef.current?.contains(target)) return;
-      setPickerOpen(false);
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setPickerOpen(false);
-      }
-    };
-    document.addEventListener('pointerdown', onPointerDown, true);
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown, true);
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [pickerOpen]);
+  // On the Desk the list opens in the card's pop-up layer, from the title row.
+  const pickerList = useDeskCardPopoverList({
+    open: pickerOpen,
+    cardId: card.id,
+    cardWidth: card.width,
+    onClose: () => setPickerOpen(false),
+  });
 
   return (
     <div
@@ -182,7 +135,7 @@ export const DeskSheetCardBody: React.FC<DeskSheetCardBodyProps> = ({
         <DeskCardHeaderActions>
         {pickerInRow ? (
         <div
-          ref={pickerTriggerRef}
+          ref={pickerList.triggerRef}
           style={{
             display: 'flex',
             alignItems: 'center',
@@ -190,33 +143,15 @@ export const DeskSheetCardBody: React.FC<DeskSheetCardBodyProps> = ({
             position: 'relative',
           }}
         >
-          <button
-            type="button"
-            data-testid={`desk-sheet-picker-btn-${card.id}`}
-            aria-label="Select NPC or character sheet"
-            aria-expanded={pickerOpen}
-            aria-haspopup="listbox"
-            onClick={() => {
+          <DeskCardPickerButton
+            open={pickerOpen}
+            testId={`desk-sheet-picker-btn-${card.id}`}
+            label="Select NPC or character sheet"
+            onToggle={() => {
               playTactileClick();
               setPickerOpen((v) => !v);
             }}
-            style={{
-              width: '44px',
-              height: '44px',
-              padding: 0,
-              borderRadius: '8px',
-              border: pickerOpen ? '1px solid var(--accent)' : '1px solid var(--line)',
-              background: pickerOpen ? 'var(--accentBg)' : 'var(--p3)',
-              color: pickerOpen ? 'var(--accent)' : 'var(--text)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontSize: '14px',
-              cursor: 'pointer',
-            }}
-          >
-            {pickerOpen ? '▴' : '▾'}
-          </button>
+          />
         </div>
         ) : (
           <DeskCardMenuItem
@@ -232,36 +167,13 @@ export const DeskSheetCardBody: React.FC<DeskSheetCardBodyProps> = ({
         </DeskCardHeaderActions>
       )}
 
-          {pickerOpen && (!popoverEl || placement) && wrapList(
+          {pickerOpen && pickerList.ready && pickerList.wrap(
             <div
-              ref={pickerListRef}
+              ref={pickerList.listRef}
               data-testid={`desk-sheet-picker-menu-${card.id}`}
               role="listbox"
               aria-label="Character sheet options"
-              style={{
-                position: 'absolute',
-                ...(popoverEl && placement
-                  ? {
-                      ...(placement.up ? { bottom: placement.offset } : { top: placement.offset }),
-                      left: placement.left,
-                      width: placement.width,
-                      maxHeight: placement.maxHeight,
-                      boxSizing: 'border-box' as const,
-                      pointerEvents: 'auto' as const,
-                    }
-                  : { top: 0, left: 0, right: 0, maxHeight: '260px' }),
-                overflowY: 'auto',
-                padding: '8px',
-                borderRadius: '10px',
-                border: '1px solid var(--line2)',
-                background: 'var(--panel)',
-                boxShadow: '0 10px 28px rgba(0, 0, 0, 0.4)',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '6px',
-                zIndex: 10,
-                touchAction: 'pan-y',
-              }}
+              style={{ ...deskPopoverListStyle, ...pickerList.positionStyle }}
             >
               {isTargetHiddenInSolo && (
                 <button

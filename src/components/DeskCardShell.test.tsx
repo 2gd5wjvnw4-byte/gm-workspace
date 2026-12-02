@@ -6,6 +6,7 @@ import {
   DeskCardMenuNote,
   DeskCardShell,
   useDeskCardTitle,
+  useDeskCardTitleCut,
   useDeskCardWidth,
 } from './DeskCardShell';
 
@@ -130,5 +131,41 @@ describe('DeskCardShell title row', () => {
       </DeskCardHeaderActions>
     );
     expect(screen.getByTestId('inline-btn')).toBeInTheDocument();
+  });
+});
+
+describe('DeskCardShell title cut signal', () => {
+  const CutProbe = () => <span data-testid="cut">{String(useDeskCardTitleCut())}</span>;
+  const setWidths = (scroll: number, client: number) => {
+    const restore = [
+      Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollWidth'),
+      Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth'),
+    ];
+    Object.defineProperty(HTMLElement.prototype, 'scrollWidth', { configurable: true, get: () => scroll });
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => client });
+    return () => {
+      Object.defineProperty(HTMLElement.prototype, 'scrollWidth', restore[0] ?? { configurable: true, value: 0 });
+      Object.defineProperty(HTMLElement.prototype, 'clientWidth', restore[1] ?? { configurable: true, value: 0 });
+    };
+  };
+
+  it('tells the body when the title row cuts the title short', () => {
+    const restore = setWidths(484, 253);
+    try {
+      renderShell(baseCard, false, <CutProbe />);
+      expect(screen.getByTestId('cut')).toHaveTextContent('true');
+    } finally {
+      restore();
+    }
+  });
+
+  it('says false when the title fits', () => {
+    const restore = setWidths(150, 253);
+    try {
+      renderShell(baseCard, false, <CutProbe />);
+      expect(screen.getByTestId('cut')).toHaveTextContent('false');
+    } finally {
+      restore();
+    }
   });
 });

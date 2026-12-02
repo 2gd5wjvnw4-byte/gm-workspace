@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { getEffectiveScenes } from '../lib/improvised';
 import { isSceneVisitedInLive } from '../lib/solo';
 import { playTactileClick } from '../lib/sound';
@@ -9,6 +9,20 @@ import type {
 } from '../storage/types';
 import { useCampaignStore } from '../store/campaignStore';
 import { Center } from './Center';
+import {
+  DeskCardHeaderActions,
+  DeskCardMenuItem,
+  DeskCardPickerButton,
+  deskPopoverListStyle,
+  deskPopoverOptionStyle,
+  useDeskCardPopoverList,
+  useDeskCardTitle,
+  useDeskCardWidth,
+} from './DeskCardShell';
+
+// The ▾ scene picker joins the title row from this card width up, as on the
+// Sheet card. Narrower cards get "Change scene…" in ⋯ so the name stays readable.
+const SCENE_PICKER_ROW_MIN_WIDTH = 440;
 
 export interface DeskSceneCardBodyProps {
   card: DeskCardRecord;
@@ -67,7 +81,15 @@ export const DeskSceneCardBody: React.FC<DeskSceneCardBodyProps> = ({
     : effectiveScenes;
 
   const [pickerOpen, setPickerOpen] = useState(false);
-  const pickerAreaRef = useRef<HTMLDivElement | null>(null);
+  const pickerList = useDeskCardPopoverList({
+    open: pickerOpen,
+    cardId: card.id,
+    cardWidth: card.width,
+    onClose: () => setPickerOpen(false),
+  });
+  const deskWidth = useDeskCardWidth();
+  const pickerInRow = deskWidth == null || deskWidth >= SCENE_PICKER_ROW_MIN_WIDTH;
+  const canPick = !isFollowing && (selectableScenes.length > 0 || isPinnedMasked);
 
   useEffect(() => {
     if (isFollowing && pickerOpen) {
@@ -75,28 +97,14 @@ export const DeskSceneCardBody: React.FC<DeskSceneCardBodyProps> = ({
     }
   }, [isFollowing, pickerOpen]);
 
-  useEffect(() => {
-    if (!pickerOpen) return;
-    const onPointerDown = (e: PointerEvent) => {
-      if (
-        pickerAreaRef.current &&
-        !pickerAreaRef.current.contains(e.target as Node)
-      ) {
-        setPickerOpen(false);
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setPickerOpen(false);
-      }
-    };
-    document.addEventListener('pointerdown', onPointerDown, true);
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown, true);
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [pickerOpen]);
+  // The scene's code and name show once, in the card's own title row.
+  useDeskCardTitle(
+    isPinnedMasked
+      ? '??? · Unvisited Scene'
+      : resolvedScene
+        ? `${resolvedScene.code} · ${resolvedScene.title}`
+        : null
+  );
 
   const handleToggleFollow = () => {
     if (isFollowing) {
@@ -167,287 +175,150 @@ export const DeskSceneCardBody: React.FC<DeskSceneCardBodyProps> = ({
         position: 'relative',
       }}
     >
-      {/* Scene Card Control Bar */}
-      <div
-        ref={pickerAreaRef}
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: '8px',
-          flexShrink: 0,
-          flexWrap: 'wrap',
-          position: 'relative',
-        }}
-      >
+      {/* Title-row controls: Follow toggle and, when pinned, the ▾ scene picker */}
+      <DeskCardHeaderActions>
         <button
           type="button"
           data-testid={`desk-scene-follow-toggle-${card.id}`}
           aria-pressed={isFollowing}
-          onClick={handleToggleFollow}
+          aria-label={isFollowing ? 'Following current scene' : 'Follow current scene'}
+          onClick={() => {
+            playTactileClick();
+            handleToggleFollow();
+          }}
           style={{
             height: '44px',
+            minWidth: '44px',
             padding: '0 12px',
             borderRadius: '8px',
-            border: isFollowing
-              ? '1px solid var(--tealLine)'
-              : '1px solid var(--line)',
-            background: isFollowing ? 'var(--tealBg)' : 'var(--p2)',
-            color: isFollowing ? 'var(--teal)' : 'var(--text)',
-            fontSize: '12px',
+            border: isFollowing ? '1px solid var(--tealLine)' : '1px solid var(--line)',
+            background: isFollowing ? 'var(--tealBg)' : 'var(--p3)',
+            color: isFollowing ? 'var(--teal)' : 'var(--muted)',
+            fontSize: '13px',
             fontWeight: 700,
             cursor: 'pointer',
             flexShrink: 0,
           }}
         >
-          {isFollowing ? 'Following Current' : 'Pinned Scene'}
+          Follow
         </button>
-
-        {!isFollowing && (selectableScenes.length > 0 || isPinnedMasked) && (
-          <>
-            <button
-              type="button"
-              data-testid={`desk-scene-picker-btn-${card.id}`}
-              aria-label="Pinned scene"
-              aria-expanded={pickerOpen}
-              aria-haspopup="listbox"
-              onClick={() => {
+        {canPick &&
+          (pickerInRow ? (
+            <div
+              ref={pickerList.triggerRef}
+              style={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}
+            >
+              <DeskCardPickerButton
+                open={pickerOpen}
+                testId={`desk-scene-picker-btn-${card.id}`}
+                label="Pinned scene"
+                onToggle={() => {
+                  playTactileClick();
+                  setPickerOpen((v) => !v);
+                }}
+              />
+            </div>
+          ) : (
+            <DeskCardMenuItem
+              testId={`desk-scene-picker-btn-${card.id}`}
+              onSelect={() => {
                 playTactileClick();
-                setPickerOpen((v) => !v);
-              }}
-              style={{
-                flex: 1,
-                minWidth: '140px',
-                height: '44px',
-                padding: '0 10px',
-                borderRadius: '8px',
-                border: pickerOpen
-                  ? '1px solid var(--accent)'
-                  : '1px solid var(--line)',
-                background: 'var(--bg)',
-                color: 'var(--text)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: '8px',
-                cursor: 'pointer',
-                textAlign: 'left',
+                setPickerOpen(true);
               }}
             >
+              Change scene…
+            </DeskCardMenuItem>
+          ))}
+      </DeskCardHeaderActions>
+
+      {canPick && pickerOpen && pickerList.ready && pickerList.wrap(
+        <div
+          ref={pickerList.listRef}
+          data-testid={`desk-scene-picker-menu-${card.id}`}
+          role="listbox"
+          aria-label="Pinned scene options"
+          style={{ ...deskPopoverListStyle, ...pickerList.positionStyle }}
+        >
+          {isPinnedMasked && resolvedScene && (
+            <button
+              type="button"
+              role="option"
+              aria-selected={true}
+              disabled
+              style={{
+                ...deskPopoverOptionStyle(false),
+                border: '1px solid var(--violetLine)',
+                background: 'var(--violetBg)',
+                color: 'var(--violet)',
+                cursor: 'default',
+              }}
+            >
+              <span style={{ fontFamily: 'var(--mono)', fontSize: '12px', flexShrink: 0 }}>???</span>
               <span
                 style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '8px',
-                  minWidth: 0,
+                  fontSize: '13px',
+                  fontWeight: 700,
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
                 }}
               >
-                {isPinnedMasked && resolvedScene ? (
-                  <>
-                    <span
-                      style={{
-                        fontFamily: 'var(--mono)',
-                        fontSize: '12px',
-                        color: 'var(--violet)',
-                        flexShrink: 0,
-                      }}
-                    >
-                      ???
-                    </span>
-                    <span
-                      style={{
-                        fontSize: '13px',
-                        fontWeight: 600,
-                        whiteSpace: 'nowrap',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                      }}
-                    >
-                      Unvisited Scene
-                    </span>
-                  </>
-                ) : resolvedScene ? (
-                  <>
-                    <span
-                      style={{
-                        fontFamily: 'var(--mono)',
-                        fontSize: '12px',
-                        color: 'var(--accent)',
-                        flexShrink: 0,
-                      }}
-                    >
-                      {resolvedScene.code}
-                    </span>
-                    <span
-                      style={{
-                        fontSize: '13px',
-                        fontWeight: 600,
-                        whiteSpace: 'nowrap',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                      }}
-                    >
-                      {resolvedScene.title}
-                    </span>
-                  </>
-                ) : (
-                  <span style={{ fontSize: '13px', color: 'var(--muted)' }}>
-                    Pick a scene
-                  </span>
-                )}
-              </span>
-              <span
-                aria-hidden="true"
-                style={{
-                  fontSize: '12px',
-                  color: 'var(--muted)',
-                  flexShrink: 0,
-                }}
-              >
-                {pickerOpen ? '▴' : '▾'}
+                Unvisited Scene
               </span>
             </button>
-
-            {pickerOpen && (
-              <div
-                data-testid={`desk-scene-picker-menu-${card.id}`}
-                role="listbox"
-                aria-label="Pinned scene options"
-                style={{
-                  position: 'absolute',
-                  top: 'calc(100% + 6px)',
-                  left: 0,
-                  right: 0,
-                  maxHeight: '260px',
-                  overflowY: 'auto',
-                  padding: '8px',
-                  borderRadius: '10px',
-                  border: '1px solid var(--line2)',
-                  background: 'var(--panel)',
-                  boxShadow: '0 10px 28px rgba(0, 0, 0, 0.4)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '6px',
-                  zIndex: 10,
-                  touchAction: 'pan-y',
+          )}
+          {selectableScenes.map((scene) => {
+            const isSelected = resolvedScene?.id === scene.id;
+            return (
+              <button
+                key={scene.id}
+                type="button"
+                role="option"
+                aria-selected={isSelected}
+                data-testid={`desk-scene-picker-option-${card.id}-${scene.id}`}
+                onClick={() => {
+                  playTactileClick();
+                  handleSelectPinnedScene(scene.id);
+                  setPickerOpen(false);
                 }}
+                style={deskPopoverOptionStyle(isSelected)}
               >
-                {isPinnedMasked && resolvedScene && (
-                  <button
-                    type="button"
-                    role="option"
-                    aria-selected={true}
-                    disabled
-                    style={{
-                      width: '100%',
-                      minHeight: '44px',
-                      padding: '6px 10px',
-                      borderRadius: '8px',
-                      border: '1px solid var(--violetLine)',
-                      background: 'var(--violetBg)',
-                      color: 'var(--violet)',
-                      textAlign: 'left',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '8px',
-                      cursor: 'default',
-                      flexShrink: 0,
-                    }}
-                  >
-                    <span
-                      style={{
-                        fontFamily: 'var(--mono)',
-                        fontSize: '12px',
-                        flexShrink: 0,
-                      }}
-                    >
-                      ???
-                    </span>
-                    <span
-                      style={{
-                        fontSize: '13px',
-                        fontWeight: 700,
-                        whiteSpace: 'nowrap',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                      }}
-                    >
-                      Unvisited Scene
-                    </span>
-                  </button>
-                )}
-                {selectableScenes.map((scene) => {
-                  const isSelected = resolvedScene?.id === scene.id;
-                  return (
-                    <button
-                      key={scene.id}
-                      type="button"
-                      role="option"
-                      aria-selected={isSelected}
-                      data-testid={`desk-scene-picker-option-${card.id}-${scene.id}`}
-                      onClick={() => {
-                        playTactileClick();
-                        handleSelectPinnedScene(scene.id);
-                        setPickerOpen(false);
-                      }}
-                      style={{
-                        width: '100%',
-                        minHeight: '44px',
-                        padding: '6px 10px',
-                        borderRadius: '8px',
-                        border: isSelected
-                          ? '1px solid var(--accent)'
-                          : '1px solid var(--line)',
-                        background: isSelected ? 'var(--accentBg)' : 'var(--p2)',
-                        color: 'var(--text)',
-                        textAlign: 'left',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '8px',
-                        cursor: 'pointer',
-                        flexShrink: 0,
-                      }}
-                    >
-                      <span
-                        style={{
-                          fontFamily: 'var(--mono)',
-                          fontSize: '12px',
-                          color: isSelected ? 'var(--accent)' : 'var(--muted)',
-                          flexShrink: 0,
-                        }}
-                      >
-                        {scene.code}
-                      </span>
-                      <span
-                        style={{
-                          fontSize: '13px',
-                          fontWeight: isSelected ? 700 : 500,
-                          whiteSpace: 'nowrap',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                        }}
-                      >
-                        {scene.title}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </>
-        )}
-      </div>
+                <span
+                  style={{
+                    fontFamily: 'var(--mono)',
+                    fontSize: '12px',
+                    color: isSelected ? 'var(--accent)' : 'var(--muted)',
+                    flexShrink: 0,
+                  }}
+                >
+                  {scene.code}
+                </span>
+                <span
+                  style={{
+                    fontSize: '13px',
+                    fontWeight: isSelected ? 700 : 500,
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                  }}
+                >
+                  {scene.title}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
-      {/* Embedded Center Scene Stage */}
+      {/* Embedded Center Scene Stage: flat, no box inside the card (look B) */}
       <div
         style={{
           flex: 1,
           minHeight: 0,
           display: 'flex',
           flexDirection: 'column',
-          borderRadius: '8px',
-          border: '1px solid var(--line)',
           overflow: 'hidden',
-          background: 'var(--bg)',
+          background: 'var(--panel)',
         }}
       >
         {isPinnedMasked && resolvedScene ? (

@@ -6,6 +6,7 @@ import { App } from './App';
 import { THEMES, TOKEN_KEYS, useThemeStore } from './store/themeStore';
 import { useCampaignStore } from './store/campaignStore';
 import { createDefaultLiveState, db, exportBackup, getBlob, pdfBlobKey } from './storage';
+import type { DeskCardRecord } from './storage/types';
 import * as pdfLib from './lib/pdf';
 
 const samplePath = resolve(process.cwd(), 'samples/silent-relay-a1.json');
@@ -2634,6 +2635,82 @@ describe('GM Workspace App Shell, Themes, Campaigns, and Import UI', () => {
     const frontScene = cardsAfterFront.find((c) => c.id === cardA.id)!;
     const maxZAfter = Math.max(...cardsAfterFront.map((c) => c.z));
     expect(frontScene.z).toBe(maxZAfter);
+  });
+
+  it('Stage 9-4: Scene card controls live in the title row with a ledger body; Tracker card has a title-row picker and a bar', async () => {
+    await useCampaignStore.getState().createNewCampaign({
+      title: 'Stage 9-4 Card Test',
+      system: 'Mothership 1e',
+      genre: 'sci-fi horror',
+    });
+    await useCampaignStore.getState().importJsonChunk(sampleRawText);
+    const scenes = useCampaignStore.getState().merged.scenes;
+    const [firstScene, secondScene] = scenes;
+
+    render(<App />);
+    await screen.findByTestId('zone-topbar');
+    fireEvent.click(screen.getByTestId('desk-view-toggle'));
+    await screen.findByTestId('desk-canvas');
+
+    let followCard!: DeskCardRecord;
+    let pinnedCard!: DeskCardRecord;
+    let trackerCard!: DeskCardRecord;
+    act(() => {
+      const store = useCampaignStore.getState();
+      followCard = store.addDeskCard({ type: 'scene', followCurrentScene: true, width: 520, height: 420 })!;
+      pinnedCard = store.addDeskCard({ type: 'scene', targetId: firstScene.id, width: 520, height: 420 })!;
+      trackerCard = store.addDeskCard({ type: 'tracker', targetId: 'tr-stress', title: 'Crew Stress' })!;
+    });
+
+    // Scene: Follow sits in the title row; ▾ only on the pinned card; no control row in the body.
+    const followSlot = screen.getByTestId(`desk-card-header-slot-${followCard.id}`);
+    expect(within(followSlot).getByTestId(`desk-scene-follow-toggle-${followCard.id}`)).toHaveAttribute('aria-pressed', 'true');
+    expect(within(followSlot).queryByTestId(`desk-scene-picker-btn-${followCard.id}`)).not.toBeInTheDocument();
+    const pinnedSlot = screen.getByTestId(`desk-card-header-slot-${pinnedCard.id}`);
+    expect(within(pinnedSlot).getByTestId(`desk-scene-picker-btn-${pinnedCard.id}`)).toBeInTheDocument();
+    const pinnedBody = screen.getByTestId(`desk-scene-card-body-${pinnedCard.id}`);
+    expect(within(pinnedBody).queryByTestId(`desk-scene-follow-toggle-${pinnedCard.id}`)).not.toBeInTheDocument();
+    expect(screen.getByTestId(`desk-card-header-${pinnedCard.id}`)).toHaveTextContent(
+      `${firstScene.code} · ${firstScene.title}`
+    );
+
+    // Ledger body: the big title is visually hidden but still a heading; sections are ledger rows.
+    const title = within(pinnedBody).getByRole('heading', { level: 1, name: firstScene.title });
+    expect(title).toHaveStyle({ position: 'absolute', width: '1px' });
+    expect(within(pinnedBody).getByTestId('ledger-row-tier1')).toHaveAttribute('data-ledger-row', 'wide');
+    expect(within(pinnedBody).getByTestId('ledger-row-npcs')).toBeInTheDocument();
+
+    // A narrow card squeezes the title row, so the name also shows in the body there.
+    let narrowCard!: DeskCardRecord;
+    act(() => {
+      narrowCard = useCampaignStore.getState().addDeskCard({ type: 'scene', targetId: firstScene.id, width: 280, height: 420 })!;
+    });
+    const narrowBody = screen.getByTestId(`desk-scene-card-body-${narrowCard.id}`);
+    const narrowTitle = within(narrowBody).getByRole('heading', { level: 1, name: firstScene.title });
+    expect(narrowTitle).not.toHaveStyle({ position: 'absolute' });
+    expect(narrowTitle).toHaveStyle({ fontSize: '18px' });
+    expect(within(narrowBody).getByTestId('ledger-row-tier1')).toHaveAttribute('data-ledger-row', 'stacked');
+
+    // Picking a scene from the ▾ list changes the pinned card.
+    fireEvent.click(screen.getByTestId(`desk-scene-picker-btn-${pinnedCard.id}`));
+    fireEvent.click(screen.getByTestId(`desk-scene-picker-option-${pinnedCard.id}-${secondScene.id}`));
+    expect(
+      useCampaignStore.getState().live!.desk!.cards.find((c) => c.id === pinnedCard.id)!.targetId
+    ).toBe(secondScene.id);
+    expect(screen.queryByTestId(`desk-scene-picker-menu-${pinnedCard.id}`)).not.toBeInTheDocument();
+
+    // Tracker: name in the title, ▾ list switches tracker, steppers clamp, bar shows.
+    expect(screen.getByTestId(`desk-card-header-${trackerCard.id}`)).toHaveTextContent('Crew Stress');
+    expect(screen.getByTestId(`desk-tracker-range-${trackerCard.id}`)).toHaveTextContent('020');
+    expect(screen.getByTestId(`desk-tracker-bar-${trackerCard.id}`)).toHaveAttribute('aria-valuenow', '2');
+    fireEvent.click(screen.getByTestId(`desk-tracker-dec-${trackerCard.id}`));
+    fireEvent.click(screen.getByTestId(`desk-tracker-dec-${trackerCard.id}`));
+    expect(screen.getByTestId(`desk-tracker-value-${trackerCard.id}`)).toHaveTextContent('0');
+    expect(screen.getByTestId(`desk-tracker-dec-${trackerCard.id}`)).toBeDisabled();
+    const trackerSlot = screen.getByTestId(`desk-card-header-slot-${trackerCard.id}`);
+    fireEvent.click(within(trackerSlot).getByTestId(`desk-tracker-picker-btn-${trackerCard.id}`));
+    fireEvent.click(screen.getByTestId(`desk-tracker-picker-option-${trackerCard.id}-tr-o2`));
+    expect(screen.getByTestId(`desk-card-header-${trackerCard.id}`)).toHaveTextContent('O2 (hours)');
   });
 
   it('Stage 8e: Desk PDF card (arrows, swipe, ribbons, Detach page), Page card (Go to in PDF), and visible-only deferred rendering', async () => {

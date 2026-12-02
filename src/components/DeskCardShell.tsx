@@ -19,6 +19,11 @@ import {
   type DeskTapRecord,
 } from '../lib/desk';
 import { PAN_THRESHOLD_PX } from '../lib/panzoom';
+import {
+  measureDeskFreeArea,
+  placeCardPopover,
+  type CardPopoverPlacement,
+} from '../lib/cardPopoverPlacement';
 import type { DeskCardRecord } from '../storage/types';
 
 const INTERACTIVE_TAP_SELECTOR =
@@ -148,6 +153,7 @@ interface DeskCardSlots {
   cardWidth: number;
   closeMenu: () => void;
   setTitleOverride: (title: DeskCardTitle | null) => void;
+  titleCut: boolean;
 }
 
 const DeskCardSlotsContext = createContext<DeskCardSlots | null>(null);
@@ -168,12 +174,225 @@ export const useDeskCardTitle = (title: string | null, subtitle: string | null =
   }, [setTitleOverride, title, subtitle]);
 };
 
+/** True when the card's title row cuts its title short ("…"), so a body can
+ * show the full name itself. False outside a Desk card or when it all fits. */
+export const useDeskCardTitleCut = (): boolean =>
+  useContext(DeskCardSlotsContext)?.titleCut ?? false;
+
 /** The card's pop-up layer (above the body, not cut off by it) and the Desk
  * zoom, or null outside a Desk card. Lists that must open past the card's
  * edges render into this layer. */
 export const useDeskCardPopover = (): { el: HTMLElement; scale: number } | null => {
   const slots = useContext(DeskCardSlotsContext);
   return slots?.popoverEl ? { el: slots.popoverEl, scale: slots.scale } : null;
+};
+
+/** A card's pop-up list (Sheet, Scene, Tracker pickers). It opens in the
+ * card's pop-up layer from the title row, downward or upward as room allows,
+ * kept inside the Desk view and below the Desk toolbar. It closes on a tap
+ * outside the trigger and the list, or on Escape. Outside a Desk card it
+ * renders in place under the trigger. */
+export const useDeskCardPopoverList = ({
+  open,
+  cardId,
+  cardWidth,
+  onClose,
+}: {
+  open: boolean;
+  cardId: string;
+  cardWidth: number;
+  onClose: () => void;
+}) => {
+  const popover = useDeskCardPopover();
+  const popoverEl = popover?.el ?? null;
+  const popoverScale = popover?.scale ?? 1;
+  const triggerRef = useRef<HTMLDivElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const [placement, setPlacement] = useState<CardPopoverPlacement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useLayoutEffect(() => {
+    if (!open || !popoverEl) {
+      setPlacement(null);
+      return;
+    }
+    const header = popoverEl.parentElement?.querySelector(
+      `[data-testid="desk-card-header-${cardId}"]`
+    );
+    if (!header) return;
+    setPlacement(
+      placeCardPopover({
+        anchor: header.getBoundingClientRect(),
+        layer: popoverEl.getBoundingClientRect(),
+        bounds: measureDeskFreeArea(popoverEl),
+        scale: popoverScale,
+        cardWidth,
+      })
+    );
+  }, [open, popoverEl, popoverScale, cardId, cardWidth]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (triggerRef.current?.contains(target)) return;
+      if (listRef.current?.contains(target)) return;
+      onCloseRef.current();
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onCloseRef.current();
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open]);
+
+  const positionStyle: React.CSSProperties =
+    popoverEl && placement
+      ? {
+          position: 'absolute',
+          ...(placement.up ? { bottom: placement.offset } : { top: placement.offset }),
+          left: placement.left,
+          width: placement.width,
+          maxHeight: placement.maxHeight,
+          boxSizing: 'border-box',
+          pointerEvents: 'auto',
+        }
+      : { position: 'absolute', top: 0, left: 0, right: 0, maxHeight: '260px' };
+
+  return {
+    triggerRef,
+    listRef,
+    /** False on the first frame on the Desk, before the list has a place. */
+    ready: !popoverEl || placement != null,
+    positionStyle,
+    wrap: (list: React.ReactElement) => (popoverEl ? createPortal(list, popoverEl) : list),
+  };
+};
+
+/** The shared look of a pop-up list box and its options. */
+export const deskPopoverListStyle: React.CSSProperties = {
+  overflowY: 'auto',
+  padding: '8px',
+  borderRadius: '10px',
+  border: '1px solid var(--line2)',
+  background: 'var(--panel)',
+  boxShadow: '0 10px 28px rgba(0, 0, 0, 0.4)',
+  display: 'flex',
+  flexDirection: 'column',
+  gap: '6px',
+  zIndex: 10,
+  touchAction: 'pan-y',
+};
+
+export const deskPopoverOptionStyle = (selected: boolean): React.CSSProperties => ({
+  width: '100%',
+  minHeight: '44px',
+  padding: '6px 10px',
+  borderRadius: '8px',
+  border: selected ? '1px solid var(--accent)' : '1px solid var(--line)',
+  background: selected ? 'var(--accentBg)' : 'var(--p2)',
+  color: 'var(--text)',
+  textAlign: 'left',
+  display: 'flex',
+  alignItems: 'center',
+  gap: '8px',
+  cursor: 'pointer',
+  flexShrink: 0,
+});
+
+/** The small ▾ button in a card's title row that opens its pop-up list. */
+export const DeskCardPickerButton: React.FC<{
+  open: boolean;
+  testId: string;
+  label: string;
+  onToggle: () => void;
+}> = ({ open, testId, label, onToggle }) => (
+  <button
+    type="button"
+    data-testid={testId}
+    aria-label={label}
+    aria-expanded={open}
+    aria-haspopup="listbox"
+    onClick={onToggle}
+    style={{
+      width: '44px',
+      height: '44px',
+      padding: 0,
+      borderRadius: '8px',
+      border: open ? '1px solid var(--accent)' : '1px solid var(--line)',
+      background: open ? 'var(--accentBg)' : 'var(--p3)',
+      color: open ? 'var(--accent)' : 'var(--text)',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      fontSize: '14px',
+      cursor: 'pointer',
+      flexShrink: 0,
+    }}
+  >
+    {open ? '▴' : '▾'}
+  </button>
+);
+
+/** Hides text on screen but keeps it for screen readers (and for headings
+ * that the card's own title row or ledger label now shows). */
+export const LEDGER_VISUALLY_HIDDEN: React.CSSProperties = {
+  position: 'absolute',
+  width: '1px',
+  height: '1px',
+  padding: 0,
+  margin: '-1px',
+  overflow: 'hidden',
+  clip: 'rect(0 0 0 0)',
+  whiteSpace: 'nowrap',
+  border: 0,
+};
+
+/** One section of a ledger-style card body (look B): the label in a narrow
+ * left column and the content beside it; stacked when `wide` is false. With
+ * `on` false it renders only its children, so other screens are untouched. */
+export const DeskLedgerRow: React.FC<{
+  on: boolean;
+  wide: boolean;
+  label: React.ReactNode;
+  testId?: string;
+  children?: React.ReactNode;
+}> = ({ on, wide, label, testId, children }) => {
+  if (!on) return <>{children}</>;
+  return (
+    <div
+      data-testid={testId}
+      data-ledger-row={wide ? 'wide' : 'stacked'}
+      style={{
+        display: wide ? 'grid' : 'flex',
+        gridTemplateColumns: wide ? '88px minmax(0, 1fr)' : undefined,
+        flexDirection: wide ? undefined : 'column',
+        gap: wide ? '10px' : '4px',
+        padding: '10px 0',
+        borderTop: '1px solid var(--line)',
+      }}
+    >
+      <div
+        data-ledger-label
+        style={{
+          fontSize: '12px',
+          fontWeight: 600,
+          lineHeight: 1.3,
+          color: 'var(--accent)',
+          paddingTop: wide ? '2px' : 0,
+          overflowWrap: 'anywhere',
+        }}
+      >
+        {label}
+      </div>
+      <div style={{ minWidth: 0, position: 'relative' }}>{children}</div>
+    </div>
+  );
 };
 
 export const DeskCardHeaderActions: React.FC<{ children?: React.ReactNode }> = ({ children }) => {
@@ -282,6 +501,21 @@ export const DeskCardShell: React.FC<DeskCardShellProps> = ({
   const [menuSlotEl, setMenuSlotEl] = useState<HTMLDivElement | null>(null);
   const [popoverSlotEl, setPopoverSlotEl] = useState<HTMLDivElement | null>(null);
   const [titleOverride, setTitleOverride] = useState<DeskCardTitle | null>(null);
+  const titleRef = useRef<HTMLSpanElement | null>(null);
+  const [titleCut, setTitleCut] = useState(false);
+  const shownTitle = titleOverride && !card.minimized ? titleOverride.title : card.title;
+  // Watch whether the title row cuts the title short; the row's width changes
+  // with the card and with the controls a body adds to it.
+  useLayoutEffect(() => {
+    const el = titleRef.current;
+    if (!el) return;
+    const measure = () => setTitleCut(el.scrollWidth > el.clientWidth + 1);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [shownTitle]);
   const [menuOpen, setMenuOpen] = useState(false);
   // Where the ⋯ menu opens: below the button unless there is more room above,
   // and never taller than the room it has (it scrolls instead).
@@ -299,18 +533,17 @@ export const DeskCardShell: React.FC<DeskCardShellProps> = ({
       cardWidth: card.width,
       closeMenu,
       setTitleOverride,
+      titleCut,
     }),
-    [headerSlotEl, menuSlotEl, popoverSlotEl, safeScale, card.width, closeMenu]
+    [headerSlotEl, menuSlotEl, popoverSlotEl, safeScale, card.width, closeMenu, titleCut]
   );
   const menuAreaRef = useRef<HTMLDivElement | null>(null);
 
   useLayoutEffect(() => {
     if (!menuOpen || !menuAreaRef.current) return;
     const btn = menuAreaRef.current.getBoundingClientRect();
-    const canvas = menuAreaRef.current.closest('[data-testid="desk-canvas"]');
-    const bounds = canvas
-      ? canvas.getBoundingClientRect()
-      : { top: 0, bottom: window.innerHeight };
+    // The Desk view minus its toolbar, so the menu never slides under it.
+    const bounds = measureDeskFreeArea(menuAreaRef.current);
     const below = bounds.bottom - btn.bottom - 12;
     const above = btn.top - bounds.top - 12;
     const up = below < 240 && above > below;
@@ -622,6 +855,7 @@ export const DeskCardShell: React.FC<DeskCardShellProps> = ({
           }}
         >
           <span
+            ref={titleRef}
             data-testid={`desk-card-title-${card.id}`}
             style={{
               fontSize: '14px',
@@ -632,7 +866,7 @@ export const DeskCardShell: React.FC<DeskCardShellProps> = ({
               textOverflow: 'ellipsis',
             }}
           >
-            {titleOverride && !card.minimized ? titleOverride.title : card.title}
+            {shownTitle}
           </span>
           {titleOverride?.subtitle && !card.minimized && (
             <span
@@ -650,7 +884,8 @@ export const DeskCardShell: React.FC<DeskCardShellProps> = ({
             </span>
           )}
         </span>
-        {card.followCurrentScene && (
+        {/* A minimized Scene card has no Follow button, so this tag shows its state. */}
+        {card.followCurrentScene && card.minimized && (
           <span
             style={{
               fontFamily: 'var(--mono)',

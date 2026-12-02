@@ -76,3 +76,27 @@ export function placeCardPopover({
     maxHeight: Math.round(height),
   };
 }
+
+/** The part of the Desk view a pop-up may use: the canvas, minus the floating
+ * Desk toolbar along its top. The toolbar row spans the full width, so its
+ * bottom edge becomes the top of the free area. */
+export function deskFreeArea(canvas: ScreenRect, toolbarBottom: number | null): ScreenRect {
+  // Copy each side by name: a DOMRect keeps them on its prototype, so `...canvas` would drop them.
+  const area = { top: canvas.top, bottom: canvas.bottom, left: canvas.left, right: canvas.right };
+  if (toolbarBottom == null || !Number.isFinite(toolbarBottom)) return area;
+  return { ...area, top: Math.max(area.top, Math.min(toolbarBottom, area.bottom)) };
+}
+
+/** Measures the free Desk area around an element inside the Desk canvas.
+ * Outside a Desk (tests, other screens) it falls back to the window. */
+export function measureDeskFreeArea(el: Element): ScreenRect {
+  const canvas = el.closest('[data-testid="desk-canvas"]');
+  if (!canvas) {
+    return { top: 0, bottom: window.innerHeight, left: 0, right: window.innerWidth };
+  }
+  const toolbar = canvas.querySelector('[data-testid="desk-toolbar"]');
+  return deskFreeArea(
+    canvas.getBoundingClientRect(),
+    toolbar ? toolbar.getBoundingClientRect().bottom : null
+  );
+}
