@@ -236,7 +236,10 @@ export const DeskCanvas: React.FC<DeskCanvasProps> = ({
           return;
         }
       }
-      const cardBody = target?.closest('[data-testid^="desk-card-body-"]') as HTMLElement | null;
+      // A card's pop-up list scrolls like its body does.
+      const cardBody = target?.closest(
+        '[data-testid^="desk-card-body-"], [data-desk-card-popover]'
+      ) as HTMLElement | null;
       if (cardBody && !e.ctrlKey && !e.metaKey) {
         let curEl: HTMLElement | null = target;
         while (curEl) {

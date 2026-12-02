@@ -1,4 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { placeCardPopover, type CardPopoverPlacement } from '../lib/cardPopoverPlacement';
 import { getEffectiveScenes } from '../lib/improvised';
 import { playerSheetKindLabel } from '../lib/playerSheets';
 import { getSoloVisibleEntityIds } from '../lib/solo';
@@ -10,6 +12,7 @@ import { PlayerSheetView } from './PlayerSheetView';
 import {
   DeskCardHeaderActions,
   DeskCardMenuItem,
+  useDeskCardPopover,
   useDeskCardTitle,
   useDeskCardWidth,
 } from './DeskCardShell';
@@ -110,6 +113,38 @@ export const DeskSheetCardBody: React.FC<DeskSheetCardBodyProps> = ({
   const deskWidth = useDeskCardWidth();
   const pickerInRow = deskWidth == null || deskWidth >= SHEET_PICKER_ROW_MIN_WIDTH;
 
+  // On the Desk the list opens in the card's pop-up layer, from the title row:
+  // downward, or upward when the card sits low; sized to the room it has.
+  const popover = useDeskCardPopover();
+  const popoverEl = popover?.el ?? null;
+  const popoverScale = popover?.scale ?? 1;
+  const [placement, setPlacement] = useState<CardPopoverPlacement | null>(null);
+  useLayoutEffect(() => {
+    if (!pickerOpen || !popoverEl) {
+      setPlacement(null);
+      return;
+    }
+    const header = popoverEl.parentElement?.querySelector(
+      `[data-testid="desk-card-header-${card.id}"]`
+    );
+    if (!header) return;
+    const canvas = popoverEl.closest('[data-testid="desk-canvas"]');
+    const bounds = canvas
+      ? canvas.getBoundingClientRect()
+      : { top: 0, bottom: window.innerHeight, left: 0, right: window.innerWidth };
+    setPlacement(
+      placeCardPopover({
+        anchor: header.getBoundingClientRect(),
+        layer: popoverEl.getBoundingClientRect(),
+        bounds,
+        scale: popoverScale,
+        cardWidth: card.width,
+      })
+    );
+  }, [pickerOpen, popoverEl, popoverScale, card.id, card.width]);
+  const wrapList = (list: React.ReactElement) =>
+    popoverEl ? createPortal(list, popoverEl) : list;
+
   useEffect(() => {
     if (!pickerOpen) return;
     const onPointerDown = (e: PointerEvent) => {
@@ -197,7 +232,7 @@ export const DeskSheetCardBody: React.FC<DeskSheetCardBodyProps> = ({
         </DeskCardHeaderActions>
       )}
 
-          {pickerOpen && (
+          {pickerOpen && (!popoverEl || placement) && wrapList(
             <div
               ref={pickerListRef}
               data-testid={`desk-sheet-picker-menu-${card.id}`}
@@ -205,10 +240,16 @@ export const DeskSheetCardBody: React.FC<DeskSheetCardBodyProps> = ({
               aria-label="Character sheet options"
               style={{
                 position: 'absolute',
-                top: 0,
-                left: 0,
-                right: 0,
-                maxHeight: '260px',
+                ...(popoverEl && placement
+                  ? {
+                      ...(placement.up ? { bottom: placement.offset } : { top: placement.offset }),
+                      left: placement.left,
+                      width: placement.width,
+                      maxHeight: placement.maxHeight,
+                      boxSizing: 'border-box' as const,
+                      pointerEvents: 'auto' as const,
+                    }
+                  : { top: 0, left: 0, right: 0, maxHeight: '260px' }),
                 overflowY: 'auto',
                 padding: '8px',
                 borderRadius: '10px',

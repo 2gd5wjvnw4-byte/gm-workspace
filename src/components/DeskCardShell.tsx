@@ -22,7 +22,7 @@ import { PAN_THRESHOLD_PX } from '../lib/panzoom';
 import type { DeskCardRecord } from '../storage/types';
 
 const INTERACTIVE_TAP_SELECTOR =
-  'button, input, select, textarea, a, label, [role="button"], [data-desk-card-menu], [role="switch"], [role="checkbox"], [contenteditable="true"], [data-testid^="desk-card-resize-"], [data-testid="node-map-canvas"]';
+  'button, input, select, textarea, a, label, [role="button"], [data-desk-card-menu], [role="switch"], [role="checkbox"], [contenteditable="true"], [data-testid^="desk-card-resize-"], [data-testid="node-map-canvas"], [data-desk-card-popover]';
 
 export function measureCardBodyOverflowPx(
   bodyEl: HTMLElement | null,
@@ -143,6 +143,8 @@ interface DeskCardTitle {
 interface DeskCardSlots {
   headerEl: HTMLElement | null;
   menuEl: HTMLElement | null;
+  popoverEl: HTMLElement | null;
+  scale: number;
   cardWidth: number;
   closeMenu: () => void;
   setTitleOverride: (title: DeskCardTitle | null) => void;
@@ -164,6 +166,14 @@ export const useDeskCardTitle = (title: string | null, subtitle: string | null =
     setTitleOverride({ title, subtitle });
     return () => setTitleOverride(null);
   }, [setTitleOverride, title, subtitle]);
+};
+
+/** The card's pop-up layer (above the body, not cut off by it) and the Desk
+ * zoom, or null outside a Desk card. Lists that must open past the card's
+ * edges render into this layer. */
+export const useDeskCardPopover = (): { el: HTMLElement; scale: number } | null => {
+  const slots = useContext(DeskCardSlotsContext);
+  return slots?.popoverEl ? { el: slots.popoverEl, scale: slots.scale } : null;
 };
 
 export const DeskCardHeaderActions: React.FC<{ children?: React.ReactNode }> = ({ children }) => {
@@ -270,6 +280,7 @@ export const DeskCardShell: React.FC<DeskCardShellProps> = ({
   const lastPointerDoubleTapTimeRef = useRef<number>(0);
   const [headerSlotEl, setHeaderSlotEl] = useState<HTMLDivElement | null>(null);
   const [menuSlotEl, setMenuSlotEl] = useState<HTMLDivElement | null>(null);
+  const [popoverSlotEl, setPopoverSlotEl] = useState<HTMLDivElement | null>(null);
   const [titleOverride, setTitleOverride] = useState<DeskCardTitle | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   // Where the ⋯ menu opens: below the button unless there is more room above,
@@ -283,11 +294,13 @@ export const DeskCardShell: React.FC<DeskCardShellProps> = ({
     () => ({
       headerEl: headerSlotEl,
       menuEl: menuSlotEl,
+      popoverEl: popoverSlotEl,
+      scale: safeScale,
       cardWidth: card.width,
       closeMenu,
       setTitleOverride,
     }),
-    [headerSlotEl, menuSlotEl, card.width, closeMenu]
+    [headerSlotEl, menuSlotEl, popoverSlotEl, safeScale, card.width, closeMenu]
   );
   const menuAreaRef = useRef<HTMLDivElement | null>(null);
 
@@ -826,6 +839,18 @@ export const DeskCardShell: React.FC<DeskCardShellProps> = ({
             <DeskCardSlotsContext.Provider value={slots}>{children}</DeskCardSlotsContext.Provider>
           )}
         </div>
+      )}
+
+      {/* Pop-up layer: covers the card but is not cut off by the body, so a
+          list can open above or past the card. Lets touches through except on
+          what a body renders into it. */}
+      {!card.minimized && (
+        <div
+          ref={setPopoverSlotEl}
+          data-testid={`desk-card-popover-${card.id}`}
+          data-desk-card-popover="true"
+          style={{ position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 7 }}
+        />
       )}
 
       {/* 4 Corner Resize Handles (44x44px touch targets) */}
